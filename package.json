@@ -1,0 +1,22 @@
+{
+  "name": "moonsever",
+  "version": "1.0.0",
+  "description": "A single-player 3D action roguelite in the browser. You play Kagari Tōya, the last Lightkeeper, and fight the Blights through the night with a blade and elemental magic, until dawn.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hyuga18/moonsever.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Hyuga18/moonsever/issues"
+  },
+  "homepage": "https://github.com/Hyuga18/moonsever#readme"
+}
