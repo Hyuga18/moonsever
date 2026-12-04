@@ -1,0 +1,195 @@
+# Moonsever: Last Light — Design
+
+Status: design approved 2026-12-04; next is the v0.1 implementation plan. No code yet. Last updated 2026-12-04.
+
+## Intent
+
+An original single-player 3D action roguelite that runs in the browser. You play Kagari Tōya, the last Lightkeeper, who fights Blights with a blade and elemental magic through one night at a time. The feel draws on Jujutsu Kaisen, Demon Slayer and fantasy anime (inner energy, numbered sword forms, territory ultimates), and on the staff-magic browser game Small Magic (patch.gg), but every name, character, technique and visual is our own.
+
+It is also a learning project for Three.js, game architecture and Blender.
+
+## Goals
+
+- Combat that feels like an anime fight: fast blade combos, flashy elemental Forms, a timing-based critical, and a battlefield-changing ultimate.
+- "One more run" replayability through randomized regions and run-by-run builds.
+- Runs from a link in a desktop browser at a steady 60 fps.
+
+## Non-goals (for now)
+
+- Multiplayer or online duels.
+- Mobile/touch controls.
+- A fully hand-made open world. Regions are compact and randomized.
+
+## Anti-goals
+
+- Copying any anime's or game's characters, technique names or signature look.
+- A pile of systems that never comes together into a fun fight. Combat feel comes before content.
+
+## World and story
+
+- A land of shrine towns, each one protected by a sacred flame. Ten years ago the **Blight moon** rose red, and **Blights** (monsters born from people's fears, made of black smoke and cracked masks) started coming out every night. The shrine flames went out one by one.
+- **Kagari Tōya** (灯夜 "lamp in the night", 篝 "watch-fire"), age 18, is the last Kagari Lightkeeper. His shrine town, **Hinomori**, is the only one still standing. He was still an apprentice when his teacher went out one night and never came back.
+- **The lantern** holds the last shrine flame. The Blights fear its light. He carries it out every night.
+- **The blade, Tsukikage** ("moon shadow"), is forged from a shard of the old moon. It glows brighter as dawn gets closer. His teacher left it behind.
+- **Main thread:** retake the fallen regions, find out what happened to his teacher, and eventually cut down the Blight moon ("Moonsever").
+
+## Combat (blade + magic)
+
+- **Spirit:** the energy bar. Techniques spend it, and landing hits fills it back up.
+- **Styles:** carry 2 elemental styles at a time (for example Flame, Frost, Storm, Void, Bloom). Each style has 3 numbered **Forms**: quick, heavy, and movement. Switching styles in the middle of a combo is the skill to master.
+- **Resonance:** a perfectly timed hit lands a critical and refunds Spirit.
+- **Realm (ultimate):** when its meter is full, you pull nearby enemies into your own space for a few seconds. The Realm changes with the active style (a Flame Realm turns the ground to lava, a Frost Realm slows time). Bosses can open Realms too, and you have to break them or survive them.
+- Basics: move, jump, dash/dodge, lock-on, and a few ranged spells.
+
+### Styles (10, confirmed 2026-12-04)
+
+Tōya always starts with **Ember + Moonlight**. The other Styles drop during runs and replace one of the two.
+
+| Style | Form 1 (quick) | Form 2 (heavy) | Form 3 (movement) | Realm |
+|---|---|---|---|---|
+| Ember (lantern, starting) | flame-edged slash combo | charged fire orb that bursts on landing | dash that leaves a burning trail | ground turns to embers |
+| Moonlight (blade, starting) | crescent wave that cuts along a line | Mirror Guard: well-timed parry that reflects | blink step through enemies | time slows for all but Tōya |
+| Storm | lightning strike that interrupts a charging Blight | tornado that pulls enemies together | thunder dash | — |
+| Frost | slowing frost cuts | ice wall from the ground | ice slide | — |
+| Stone | quaking strikes | rip up a boulder and throw it | ground-slam leap | — |
+| Void (rare) | gravity cuts | singularity pull | rewind to where he was 3 s ago | — |
+| Bloom (support) | thorn lash | roots that pin | healing petal step | — |
+| Tide | water whip combo | sweeping wave | surf dash | flooded arena |
+| Gale | rapid air cuts | vacuum pull | air step (double jump) | hurricane wall that traps |
+| Crimson (cursed) | very strong, but drains HP and speeds up the Blight moon; tied to the teacher mystery | | | |
+
+Realms not listed yet get designed with their Style. Deliberately excluded: a dome that slices everything inside it (Jujutsu Kaisen's Malevolent Shrine).
+
+### Element reactions
+
+Ember+Frost = Steam Burst (explodes, blinds) · Ember+Storm = Plasma (chain fire) · Frost+Storm = Shatter (frozen enemy takes ×3 from lightning) · Stone+Ember = Magma (lava pools) · Void+any = Collapse (absorbs the element and detonates) · Bloom+Storm = Overgrowth (roots spread) · Moonlight+any = Eclipse (reflected attacks come back with the element, doubled). Tide and Gale reactions are still to be designed.
+
+### Lantern (a second weapon)
+
+Light radius (Blights inside take more damage; hidden Blights are revealed) · Flare (spend oil to blind and push back, an escape) · Kindle dead shrines (safe zone, heal, slow the Blight moon) · Running out of oil makes the Blights stronger.
+
+### Other systems
+
+- **Dawn power:** Tsukikage's damage rises through the night. At **Last Light** (the final minutes), the Forms upgrade for the boss.
+- **Environment:** burn grass, freeze water into bridges, electrify puddles, topple pillars, use rocks as Stone ammo; breakable ruins.
+- **Defense:** Mirror Guard parry and reflect, Storm interrupt, walls for cover, a perfect dodge that slows time and gives a free Resonance hit.
+- **Realm clash:** when a boss opens its Realm, open yours at the same moment for a timing minigame. Win and the boss is stunned; lose and you take its full Realm.
+- **Run upgrades:** Form mutations at shrines, Charms (passives), and the final ultimate **Moonfall** (calls down a moon shard).
+
+### Build in layers
+
+First playable: Ember + Moonlight, the lantern light radius, parry, dodge, 1 reaction, gray-box Blights. Then more Styles, reactions, Realms, environment effects and so on, layer by layer.
+
+## Run structure ("One Night")
+
+1. A run is one night in a randomized cursed region, from dusk to dawn.
+2. You explore freely: Blight nests (fights), shrines (pick a new Form or upgrade), wandering elites, secrets.
+3. The Blight moon rises over the night, so enemies keep getting stronger. Exploring pays off, but it costs you.
+4. The region's boss wakes near dawn. Win and the region is cleared. Die and the run ends.
+5. Between runs you return to the **Hinomori hub**. Survivors rescued during runs move in and unlock things (a blacksmith for blades, a monk for Styles, a scholar for lore).
+
+## Tech
+
+- Vite + TypeScript + plain three.js (no React for the game loop).
+- Rapier (`@dimforge/rapier3d-compat`) for physics, the character controller, and debris.
+- recast-navigation-js for the navmesh and enemy pathing.
+- `postprocessing` for bloom and a color grade; three-mesh-bvh for raycasts.
+- Vitest for pure logic (damage, Spirit, cooldowns, seeded drops, AI states).
+
+## Art pipeline
+
+- Style: anime cel-shaded, simple readable shapes, limited colors (indigo, black, steel, silver, with amber and pale-blue glows).
+- Blender (installed; Meinard knows the basics). Claude drives it with headless `bpy` scripts and checks rendered previews. No Blender MCP: it was rejected over security issues (see the vault Decision Log, 2026-12-04).
+- Gray boxes first to tune combat. Then CC0 bases plus Mixamo animations, customized in Blender and exported as compressed `.glb`.
+- Concept references in `concept/`:
+  - `toya-turnaround.png`: the approved modeling reference (A-pose, empty hands, sword sheathed at the left hip).
+  - `tsukikage-blade.png`: the blade sheet. Its top view is wrong and needs redoing.
+  - `key-art-blight-moon.png`: the mood and the Blight look.
+  - `toya-turnaround-v1-armed.png`: the first pass, superseded.
+  - `matron-design-sheet.png`, `realm-empty-house.png`, `key-art-toya-vs-matron.png`: first boss concepts (the Hundred-Mask Matron and her Realm), 2026-12-04. The Matron sheet still needs a back view.
+
+## Blights (confirmed 2026-12-04)
+
+Each type comes from one specific fear, and that fear decides how it fights and how you counter it.
+
+| Blight | Fear | How it fights | Counter |
+|---|---|---|---|
+| Husk (basic) | being forgotten | slow swarms, grabs and holds | crowd-clear Forms (Ember 2, Gale 2) |
+| Wailer (ranged) | the dark | screams projectiles from the shadows, hides outside the light | lantern light reveals it; Mirror Guard reflects |
+| Hollow Warden (brute) | war | armored, heavy charged attacks | Storm interrupt; Shatter breaks the armor |
+| Mimic (trickster) | strangers | poses as a villager or shrine, ambushes | the lantern's Flare exposes it |
+| Drowner (control) | deep water | pulls you into pools, rises from below | freeze the water (Frost) or drain it (Stone) |
+| Swarmlings (pack) | crowds and sickness | many tiny and fast, explode on death | Void singularity, Gale vacuum |
+
+**Elites:** "Masked" versions of any Blight. A cracked mask gives one extra power; break it to remove the power. (Renamed from "Hollow Knight" to avoid the Team Cherry game.)
+
+### First boss: the Hundred-Mask Matron (fear of losing family)
+
+A collapsed family house come alive: rafter ribs, roof-tile shoulders, beam-and-rope arms, a cluster of masks for a head, and a glowing hearth for a heart. Concept: `concept/matron-design-sheet.png`; still to do: a back view and longer, more crooked arms.
+
+1. **Masks:** each mask is an attack (the crying mask screams projectiles, the smiling mask lures you in, the child mask summons Husks). Break the masks to take those attacks away.
+2. **Hearth:** with enough masks broken, the ribs open and the hearth is exposed. Hit it, or light her dead lanterns with Ember so she burns from the inside.
+3. **The Empty House:** her Realm and the first Realm clash. Masks lunge out of the door gaps, and she copies Tōya's last Form. The arena needs open floor space (the table pushed to one side). Concept: `concept/realm-empty-house.png`.
+
+## First region: Yūgure Village (confirmed 2026-12-04)
+
+Hinomori's sister town (*yūgure* = dusk), the last one to fall. The Matron was born here.
+
+- **Open fields:** rolling ground with rice terraces, tall silver grass, a dry riverbed and scattered farmhouses. Ruins sit in islands (farmhouse cluster, graveyard, pond shrine, bamboo grove). The village square boss arena is always in the center.
+- **Visibility:** nests are visible from far away (black smoke, red glow), so you choose your fights. Night and fog limit the view; the lantern light is the safe circle; the moon and distant fires are the landmarks.
+- **Cover and terrain:** tall grass hides Wailers and Swarmlings; Ember burns grass (clears cover, makes a fire wall); Frost turns rice terraces to ice; water is there for Frost, Storm, Tide and the Drowner.
+- **Randomization:** the ground shape is fixed; each run's seed places the ruin islands, 4–6 nests, 2–3 dead shrines, 1 Masked elite, 1 survivor and 1 teacher note. A night lasts about 20–30 minutes.
+- **Breakables:** paper doors, fences, stone lanterns, roof tiles, bamboo, barrels, farmhouse walls.
+- **Getting around (option 2):** no separate travel ability. You travel with the Form-3 movement moves of the Styles you carry (Ember flame dash, Moonlight blink, Gale air step, Tide surf, Stone leap), which cost Spirit. The map is medium-sized to match.
+- **Tech:** instanced grass, fog, and chunks that load as you approach, to hold 60 fps.
+
+## Controls and camera (confirmed 2026-12-04)
+
+Default keyboard and mouse:
+
+| Action | Key | Action | Key |
+|---|---|---|---|
+| Move | WASD | Camera | Mouse |
+| Jump | Space | Dodge (perfect dodge = slow-mo + free Resonance hit) | Shift |
+| Form 1 quick | Left click | Form 2 heavy (hold to charge) | Right click |
+| Form 3 movement | E | Switch Style | Q |
+| Lantern Flare | R | Realm (meter full) | X |
+| Lock-on | Middle click / Tab | Interact (kindle, rescue, read) | F |
+| Map | M | Pause | Esc |
+
+- With Moonlight equipped, Right click is Mirror Guard (parry/reflect). Other Styles defend with the perfect dodge.
+- Soft targeting: slashes snap toward the nearest Blight you're facing. Lock-on keeps the camera on one target.
+- Camera: free third person over the shoulder while exploring; frames Tōya and the target when locked on; pulls back for the Matron. No first-person toggle.
+- **Rebindable keys (required):** a Controls screen in the settings where every action can be remapped, including mouse buttons. Press "rebind", then press the new key. It warns about conflicts and lets you swap or cancel. Reset to defaults. Saved in `localStorage`. The game reads actions, never raw keys, so the key prompts in the HUD and tutorials always show the current binding. Gamepad bindings come later on the same system.
+
+## Hub and progression (confirmed 2026-12-04)
+
+- **Hinomori shrine:** starts dark and nearly empty. Each rescued survivor moves in, and the town visibly grows (lanterns lit, stalls open, survivors talk about what they saw).
+- **Survivors:** Blacksmith (blade upgrades, Form mutations into the shrine pool) · Monk (new Styles into the drop pool; Styles must be learned before they drop) · Herbalist (lantern oil, healing items) · Scholar (reads teacher notes, story, map hints) · Cook (a meal buff before each run) · Old Lightkeeper, rare (Realm training: unlocks Realms and the Realm clash).
+- **Embers:** a currency earned from Blights, nests and shrines. You keep it when you die, and spend it in the hub on permanent max HP, Spirit, starting Charms and cosmetics.
+- **After the Matron:** Blood Moon levels (harder rule-twisting versions of the region with better rewards). The teacher thread points to region 2.
+
+## First playable: "First Night" (v0.1, confirmed 2026-12-04)
+
+Goal: find out whether the fighting is fun.
+
+**In:** gray-box Tōya (turnaround for proportions only) · a small piece of Yūgure (one open field, one ruin island, the boss square) · Ember + Moonlight with all 3 Forms each and Style switching · Spirit, Resonance, perfect dodge, Mirror Guard · 1 reaction (Ember → Moonlight Eclipse) · lantern light radius + Flare · Husk + Wailer · the Matron, phases 1–2 (Masks, Hearth) · night timer with dusk → dawn lighting · basic HUD (HP, Spirit, Style, cooldowns) · rebindable keys · breakable fences, stone lanterns and paper doors.
+
+**Later:** Realm + Realm clash, Matron phase 3, the full seeded map, the other Blights and elites, the other Styles and reactions, kindling shrines and oil risk, Blight moon scaling and Dawn power, map, survivors and notes, the hub and Embers, gamepad, the Blender art pass.
+
+**Done:** start a night, fight Husks and Wailers across one field with Ember and Moonlight, beat Matron phases 1–2, at a steady 60 fps in Chrome.
+
+**After v0.1:** Realm + Matron phase 3 → full Yūgure map with seeds → other Blights → hub + Embers → more Styles → Blender art pass.
+
+## Open questions (next planning steps)
+
+1. ~~Styles and Forms~~ (done 2026-12-04, above).
+2. ~~Blight roster and first boss~~ (done 2026-12-04, above).
+3. ~~First region~~ (done 2026-12-04, above).
+4. ~~Controls and camera~~ (done 2026-12-04, above).
+5. ~~Hub and progression~~ (done 2026-12-04, above).
+6. ~~Scope of the first playable~~ (done 2026-12-04, above). Next: the implementation plan for v0.1.
+
+## Left to the builder
+
+Folder layout, the small game-loop architecture, and asset optimization details, all inside the decisions above.
