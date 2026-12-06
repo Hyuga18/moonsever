@@ -1,0 +1,115 @@
+class_name Tuning
+extends RefCounted
+
+# Player
+const PLAYER_HP: float = 100.0
+const PLAYER_WALK: float = 6.0
+const PLAYER_JUMP_VEL: float = 7.0
+const PLAYER_GRAVITY: float = 24.0
+const PLAYER_DODGE_TIME: float = 0.35
+const PLAYER_DODGE_IFRAMES: float = 0.25
+const PLAYER_DODGE_DIST: float = 5.0
+const PLAYER_PERFECT_DODGE_WINDOW: float = 0.15
+const PLAYER_SLOWMO_SCALE: float = 0.5
+const PLAYER_SLOWMO_TIME: float = 1.0
+
+# Spirit & Resonance
+const SPIRIT_MAX: float = 100.0
+const SPIRIT_START: float = 50.0
+const SPIRIT_PER_HIT: float = 4.0
+const SPIRIT_RESONANCE_REFUND: float = 10.0
+const RESONANCE_WINDOW_START: float = 0.7
+const RESONANCE_WINDOW_LEN: float = 0.12
+const RESONANCE_MULT: float = 2.0
+
+# Ember Style
+const EMBER_F1_DMG: float = 10.0
+const EMBER_F1_SWING: float = 0.35
+const EMBER_F1_RANGE: float = 2.5
+const EMBER_F1_ARC_DEG: float = 100.0
+const EMBER_F1_HITS: int = 3
+const EMBER_F1_MARK_TIME: float = 4.0
+
+const EMBER_F2_MIN_CHARGE: float = 0.3
+const EMBER_F2_MAX_CHARGE: float = 1.2
+const EMBER_F2_DMG_MIN: float = 25.0
+const EMBER_F2_DMG_MAX: float = 50.0
+const EMBER_F2_SPEED: float = 20.0
+const EMBER_F2_RADIUS: float = 3.0
+const EMBER_F2_COST: float = 20.0
+const EMBER_F2_CD: float = 2.0
+
+const EMBER_F3_DIST: float = 8.0
+const EMBER_F3_TIME: float = 0.25
+const EMBER_F3_TRAIL_TIME: float = 3.0
+const EMBER_F3_TRAIL_DPS: float = 5.0
+const EMBER_F3_COST: float = 15.0
+const EMBER_F3_CD: float = 1.5
+
+# Moonlight Style
+const MOON_F1_DMG: float = 9.0
+const MOON_F1_SWING: float = 0.3
+const MOON_F1_RANGE: float = 2.5
+const MOON_F1_ARC_DEG: float = 90.0
+const MOON_F1_HITS: int = 2
+const MOON_F1_WAVE_LEN: float = 12.0
+const MOON_F1_WAVE_DMG: float = 8.0
+
+const MOON_GUARD_PARRY_WINDOW: float = 0.2
+const MOON_GUARD_REFLECT_MULT: float = 1.5
+const MOON_GUARD_STAGGER_TIME: float = 1.0
+const MOON_GUARD_BLOCK_REDUCE: float = 0.5
+const MOON_GUARD_BLOCK_COST: float = 5.0
+
+const MOON_F3_DIST: float = 6.0
+const MOON_F3_COST: float = 15.0
+const MOON_F3_CD: float = 1.5
+
+# Reactions & Switching
+const ECLIPSE_MULT: float = 2.0
+const SWITCH_CD: float = 0.2
+const SOFT_TARGET_ARC_DEG: float = 120.0
+
+# Lantern
+const LANTERN_RADIUS: float = 8.0
+const LANTERN_IN_LIGHT_MULT: float = 1.25
+const LANTERN_FLARE_RADIUS: float = 6.0
+const LANTERN_FLARE_PUSH: float = 8.0
+const LANTERN_BLIND_TIME: float = 2.0
+const LANTERN_FLARE_CHARGES: int = 3
+
+# Enemies
+const HUSK_HP: float = 40.0
+const HUSK_SPEED: float = 3.0
+const HUSK_GRAB_RANGE: float = 1.5
+const HUSK_GRAB_TIME: float = 1.5
+const HUSK_GRAB_DMG: float = 15.0
+
+const WAILER_HP: float = 30.0
+const WAILER_KEEP_MIN: float = 10.0
+const WAILER_KEEP_MAX: float = 14.0
+const WAILER_CAST_TIME: float = 1.2
+const WAILER_SHOT_DMG: float = 10.0
+const WAILER_SHOT_SPEED: float = 12.0
+const WAILER_CD: float = 3.0
+
+# Hundred-Mask Matron
+const MATRON_MASKS: int = 6
+const MATRON_MASK_HP: float = 40.0
+const MATRON_OPEN_AT: int = 4
+const MATRON_HEARTH_HP: float = 300.0
+const MATRON_LANTERNS: int = 3
+const MATRON_LANTERN_DPS: float = 10.0
+const MATRON_SWIPE_DMG: float = 20.0
+const MATRON_CRY_SHOTS: int = 5
+const MATRON_PULL_TIME: float = 2.0
+const MATRON_SUMMON_HUSKS: int = 3
+const MATRON_SUMMON_CD: float = 15.0
+
+# World & Night
+const NESTS_COUNT: int = 3
+const NESTS_HUSKS: int = 4
+const NESTS_WAILERS: int = 2
+const NESTS_WAKE_DIST: float = 25.0
+const NIGHT_LENGTH: float = 600.0
+const NIGHT_BOSS_WAKE_AT: float = 420.0

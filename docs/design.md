@@ -1,23 +1,23 @@
 # Moonsever: Last Light — Design
 
-Status: design approved 2026-12-04; next is the v0.1 implementation plan. No code yet. Last updated 2026-12-04.
+Status: design approved 2026-12-04; pivoted to downloadable desktop Godot 4 stack on 2026-12-07. Last updated 2026-12-07.
 
 ## Intent
 
-An original single-player 3D action roguelite that runs in the browser. You play Kagari Tōya, the last Lightkeeper, who fights Blights with a blade and elemental magic through one night at a time. The feel draws on Jujutsu Kaisen, Demon Slayer and fantasy anime (inner energy, numbered sword forms, territory ultimates), and on the staff-magic browser game Small Magic (patch.gg), but every name, character, technique and visual is our own.
+An original single-player 3D action roguelite for desktop (macOS and Windows). You play Kagari Tōya, the last Lightkeeper, who fights Blights with a blade and elemental magic through one night at a time. The feel draws on Jujutsu Kaisen, Demon Slayer, fantasy anime (inner energy, numbered sword forms, territory ultimates), and the pacing of Small Magic, but every name, character, technique, and visual is our own.
 
-It is also a learning project for Three.js, game architecture and Blender.
+It is also a learning project for 3D game architecture, Godot 4, and Blender.
 
 ## Goals
 
 - Combat that feels like an anime fight: fast blade combos, flashy elemental Forms, a timing-based critical, and a battlefield-changing ultimate.
 - "One more run" replayability through randomized regions and run-by-run builds.
-- Runs from a link in a desktop browser at a steady 60 fps.
+- Smooth desktop play (macOS and Windows) at 60+ fps using Godot's Forward+ renderer (volumetric fog, dynamic shadows, glow, and GPU particles).
 
 ## Non-goals (for now)
 
 - Multiplayer or online duels.
-- Mobile/touch controls.
+- Browser/WebGL export or mobile/touch controls.
 - A fully hand-made open world. Regions are compact and randomized.
 
 ## Anti-goals
@@ -88,13 +88,13 @@ First playable: Ember + Moonlight, the lantern light radius, parry, dodge, 1 rea
 4. The region's boss wakes near dawn. Win and the region is cleared. Die and the run ends.
 5. Between runs you return to the **Hinomori hub**. Survivors rescued during runs move in and unlock things (a blacksmith for blades, a monk for Styles, a scholar for lore).
 
-## Tech
+## Tech (updated 2026-12-07)
 
-- Vite + TypeScript + plain three.js (no React for the game loop).
-- Rapier (`@dimforge/rapier3d-compat`) for physics, the character controller, and debris.
-- recast-navigation-js for the navmesh and enemy pathing.
-- `postprocessing` for bloom and a color grade; three-mesh-bvh for raycasts.
-- Vitest for pure logic (damage, Spirit, cooldowns, seeded drops, AI states).
+- Godot 4 (latest stable 4.x) with strictly typed GDScript and the **Forward+** desktop renderer (macOS and Windows; distributed via itch.io / GitHub Releases).
+- Built-in **Jolt Physics** for `CharacterBody3D` movement, `HeightMapShape3D` terrain, hitboxes (`Area3D`), and `RigidBody3D` breakable debris.
+- Built-in `NavigationServer3D` (for full-region enemy pathing in v0.3+), `WorldEnvironment` (volumetric fog, ACES tonemapping, glow), `MultiMeshInstance3D` (instanced grass), and `AnimationTree` + `GPUParticles3D` (when upgrading past gray boxes).
+- **GUT** (Godot Unit Testing) running headlessly from the CLI for pure logic (damage, Spirit, cooldowns, seeded RNG, AI states, boss phases, bindings, night timer).
+- *(Supersedes the 2026-12-04 browser Three.js + Rapier stack; decided 2026-12-07 to prioritize full 3D indie game quality and iteration speed.)*
 
 ## Art pipeline
 
@@ -160,7 +160,7 @@ Default keyboard and mouse:
 - With Moonlight equipped, Right click is Mirror Guard (parry/reflect). Other Styles defend with the perfect dodge.
 - Soft targeting: slashes snap toward the nearest Blight you're facing. Lock-on keeps the camera on one target.
 - Camera: free third person over the shoulder while exploring; frames Tōya and the target when locked on; pulls back for the Matron. No first-person toggle.
-- **Rebindable keys (required):** a Controls screen in the settings where every action can be remapped, including mouse buttons. Press "rebind", then press the new key. It warns about conflicts and lets you swap or cancel. Reset to defaults. Saved in `localStorage`. The game reads actions, never raw keys, so the key prompts in the HUD and tutorials always show the current binding. Gamepad bindings come later on the same system.
+- **Rebindable keys (required):** a Controls screen in the settings where every action can be remapped, including mouse buttons, backed by Godot's `InputMap`. Press "rebind", then press the new key. It warns about conflicts and lets you swap or cancel. Reset to defaults. Saved in `user://bindings.cfg`. The game reads `InputMap` actions, never raw keys, so key prompts in the HUD and tutorials always show the current binding. Gamepad bindings come later on the same `InputMap` actions.
 
 ## Hub and progression (confirmed 2026-12-04)
 
@@ -177,7 +177,7 @@ Goal: find out whether the fighting is fun.
 
 **Later:** Realm + Realm clash, Matron phase 3, the full seeded map, the other Blights and elites, the other Styles and reactions, kindling shrines and oil risk, Blight moon scaling and Dawn power, map, survivors and notes, the hub and Embers, gamepad, the Blender art pass.
 
-**Done:** start a night, fight Husks and Wailers across one field with Ember and Moonlight, beat Matron phases 1–2, at a steady 60 fps in Chrome.
+**Done:** start a night, fight Husks and Wailers across one field with Ember and Moonlight, beat Matron phases 1–2, at a steady 60+ fps on desktop.
 
 **After v0.1:** Realm + Matron phase 3 → full Yūgure map with seeds → other Blights → hub + Embers → more Styles → Blender art pass.
 
