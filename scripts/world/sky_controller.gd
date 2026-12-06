@@ -1,0 +1,62 @@
+class_name SkyController
+extends Node3D
+
+@export var world_environment: WorldEnvironment
+@export var moon_light: DirectionalLight3D
+
+const DUSK_SKY_TOP := Color(0x7c3e52ff)
+const DUSK_SKY_HORIZON := Color(0xd96b38ff)
+const DUSK_GROUND := Color(0x241a24ff)
+const DUSK_FOG := Color(0x8a4432ff)
+const DUSK_MOON := Color(0xffb47aff)
+const DUSK_AMBIENT_ENERGY: float = 0.7
+const DUSK_MOON_ENERGY: float = 2.0
+
+const NIGHT_SKY_TOP := Color(0x070b1aff)
+const NIGHT_SKY_HORIZON := Color(0x131d3dff)
+const NIGHT_GROUND := Color(0x0a0d16ff)
+const NIGHT_FOG := Color(0x0d142bff)
+const NIGHT_MOON := Color(0x95b2f0ff)
+const NIGHT_AMBIENT_ENERGY: float = 0.45
+const NIGHT_MOON_ENERGY: float = 1.25
+
+const DAWN_SKY_TOP := Color(0x7898c4ff)
+const DAWN_SKY_HORIZON := Color(0xf0d7a3ff)
+const DAWN_GROUND := Color(0x3a342eff)
+const DAWN_FOG := Color(0xc7b28aff)
+const DAWN_MOON := Color(0xfff1cfff)
+const DAWN_AMBIENT_ENERGY: float = 0.85
+const DAWN_MOON_ENERGY: float = 2.4
+
+
+func set_night_time(t01: float) -> void:
+	var t: float = clampf(t01, 0.0, 1.0) if is_finite(t01) else 0.0
+	var is_first_half: bool = t < 0.5
+	var alpha: float = t * 2.0 if is_first_half else (t - 0.5) * 2.0
+
+	var sky_top: Color = DUSK_SKY_TOP.lerp(NIGHT_SKY_TOP, alpha) if is_first_half else NIGHT_SKY_TOP.lerp(DAWN_SKY_TOP, alpha)
+	var sky_horizon: Color = DUSK_SKY_HORIZON.lerp(NIGHT_SKY_HORIZON, alpha) if is_first_half else NIGHT_SKY_HORIZON.lerp(DAWN_SKY_HORIZON, alpha)
+	var ground: Color = DUSK_GROUND.lerp(NIGHT_GROUND, alpha) if is_first_half else NIGHT_GROUND.lerp(DAWN_GROUND, alpha)
+	var fog_col: Color = DUSK_FOG.lerp(NIGHT_FOG, alpha) if is_first_half else NIGHT_FOG.lerp(DAWN_FOG, alpha)
+	var moon_col: Color = DUSK_MOON.lerp(NIGHT_MOON, alpha) if is_first_half else NIGHT_MOON.lerp(DAWN_MOON, alpha)
+	var amb_energy: float = lerpf(DUSK_AMBIENT_ENERGY, NIGHT_AMBIENT_ENERGY, alpha) if is_first_half else lerpf(NIGHT_AMBIENT_ENERGY, DAWN_AMBIENT_ENERGY, alpha)
+	var moon_energy: float = lerpf(DUSK_MOON_ENERGY, NIGHT_MOON_ENERGY, alpha) if is_first_half else lerpf(NIGHT_MOON_ENERGY, DAWN_MOON_ENERGY, alpha)
+
+	if world_environment != null and world_environment.environment != null:
+		var env: Environment = world_environment.environment
+		env.ambient_light_energy = amb_energy
+		env.fog_light_color = fog_col
+		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
+			var sky_mat: ProceduralSkyMaterial = env.sky.sky_material as ProceduralSkyMaterial
+			sky_mat.sky_top_color = sky_top
+			sky_mat.sky_horizon_color = sky_horizon
+			sky_mat.ground_bottom_color = ground
+			sky_mat.ground_horizon_color = fog_col
+
+	if moon_light != null:
+		moon_light.light_color = moon_col
+		moon_light.light_energy = moon_energy
+		# Arc directional light across the sky from dusk horizon through midnight apex to dawn.
+		var pitch_deg: float = lerpf(-22.0, -72.0, sin(t * PI))
+		var yaw_deg: float = lerpf(-60.0, 60.0, t)
+		moon_light.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)

@@ -1,3 +1,5 @@
+> **Superseded 2026-12-07:** Moonsever pivoted from browser Three.js + Rapier to a full downloadable desktop 3D game in **Godot 4** (GDScript, built-in Jolt Physics, Forward+, GUT). See [2026-12-07-first-night-v0.1-godot.md](2026-12-07-first-night-v0.1-godot.md) for the active v0.1 plan. Kept for history.
+
 # Moonsever v0.1 "First Night" Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
