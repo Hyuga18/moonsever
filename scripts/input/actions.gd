@@ -38,6 +38,30 @@ const ALL: Array[StringName] = [
 ]
 
 
+const _DISPLAY_NAMES: Dictionary = {
+	MOVE_F: "Move Forward",
+	MOVE_B: "Move Back",
+	MOVE_L: "Move Left",
+	MOVE_R: "Move Right",
+	JUMP: "Jump",
+	DODGE: "Dodge",
+	FORM1: "Form 1 (Quick)",
+	FORM2: "Form 2 (Heavy / Guard)",
+	FORM3: "Form 3 (Movement)",
+	SWITCH_STYLE: "Switch Style",
+	FLARE: "Lantern Flare",
+	REALM: "Realm",
+	LOCK_ON: "Lock-On",
+	INTERACT: "Interact",
+	MAP: "Map",
+	PAUSE: "Pause",
+}
+
+
+static func display_name(action: StringName) -> String:
+	return String(_DISPLAY_NAMES.get(action, String(action)))
+
+
 static func _codes(items: Array[String]) -> Array[String]:
 	return items
 

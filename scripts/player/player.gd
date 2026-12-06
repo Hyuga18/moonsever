@@ -1,0 +1,154 @@
+class_name PlayerController
+extends CharacterBody3D
+
+var stats: CombatStats = CombatStats.new(Tuning.PLAYER_HP, Tuning.PLAYER_HP, Tuning.SPIRIT_START)
+var sim_time: float = 0.0
+var facing: Vector2 = Vector2(0.0, -1.0)
+var has_free_resonance: bool = false
+
+var _dodge_start: float = -100.0
+var _dash_remaining: float = 0.0
+var _dash_velocity: Vector2 = Vector2.ZERO
+var _slowmo_remaining: float = 0.0
+
+@onready var camera_rig: CameraRig = $CameraRig
+@onready var visual: Node3D = $Visual
+
+
+func _ready() -> void:
+	collision_layer = Tuning.LAYER_PLAYER
+	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_ENEMY
+	add_to_group(&"player")
+
+
+func _exit_tree() -> void:
+	restore_time_scale()
+
+
+func _physics_process(delta: float) -> void:
+	sim_time += delta
+	_tick_slowmo(delta)
+
+	if Input.is_action_just_pressed(InputActions.LOCK_ON) and camera_rig != null:
+		camera_rig.toggle_lock_on(global_position, camera_rig.forward_xz(), _get_lock_candidates())
+
+	var move_input: Vector2 = Input.get_vector(
+		InputActions.MOVE_L,
+		InputActions.MOVE_R,
+		InputActions.MOVE_F,
+		InputActions.MOVE_B,
+	)
+	var cam_fwd: Vector2 = camera_rig.forward_xz() if camera_rig != null else Vector2(0.0, -1.0)
+	var cam_right := Vector2(-cam_fwd.y, cam_fwd.x)
+	var wish_dir: Vector2 = cam_right * move_input.x - cam_fwd * move_input.y
+	if wish_dir.length_squared() > 1.0:
+		wish_dir = wish_dir.normalized()
+
+	if Input.is_action_just_pressed(InputActions.DODGE) and not is_dashing():
+		var dodge_dir: Vector2 = wish_dir.normalized() if wish_dir.length_squared() > 0.01 else facing
+		start_dodge(dodge_dir)
+
+	if _dash_remaining > 0.0:
+		_dash_remaining = maxf(0.0, _dash_remaining - delta)
+		velocity.x = _dash_velocity.x
+		velocity.z = _dash_velocity.y
+	else:
+		velocity.x = wish_dir.x * Tuning.PLAYER_WALK
+		velocity.z = wish_dir.y * Tuning.PLAYER_WALK
+
+	if not is_on_floor():
+		velocity.y -= Tuning.PLAYER_GRAVITY * delta
+	elif Input.is_action_just_pressed(InputActions.JUMP):
+		velocity.y = Tuning.PLAYER_JUMP_VEL
+	else:
+		velocity.y = 0.0
+
+	if is_instance_valid(camera_rig) and is_instance_valid(camera_rig.lock_target):
+		var to_lock: Vector2 = Vector2(
+			camera_rig.lock_target.global_position.x - global_position.x,
+			camera_rig.lock_target.global_position.z - global_position.z,
+		)
+		if to_lock.length_squared() > 0.001:
+			facing = to_lock.normalized()
+	elif wish_dir.length_squared() > 0.01 and not is_dashing():
+		facing = wish_dir.normalized()
+
+	move_and_slide()
+	_sync_visual(delta)
+	if camera_rig != null:
+		camera_rig.update_camera(delta, global_position)
+
+
+func start_dodge(dir: Vector2) -> void:
+	_dodge_start = sim_time
+	dash_to(dir, Tuning.PLAYER_DODGE_DIST, Tuning.PLAYER_DODGE_TIME)
+
+
+func dash_to(dir: Vector2, dist: float, duration: float) -> void:
+	if duration <= 0.0 or dist <= 0.0:
+		return
+	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else facing
+	facing = d
+	_dash_remaining = duration
+	_dash_velocity = d * (dist / duration)
+
+
+func blink_to(dir: Vector2, dist: float) -> void:
+	if dist <= 0.0:
+		return
+	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else facing
+	facing = d
+	_dash_remaining = 0.0
+	_dash_velocity = Vector2.ZERO
+	var prev_mask: int = collision_mask
+	# Ignore enemies during Moonlight blink while keeping solid world walls intact.
+	collision_mask = prev_mask & ~Tuning.LAYER_ENEMY
+	move_and_collide(Vector3(d.x * dist, 0.0, d.y * dist))
+	collision_mask = prev_mask
+
+
+func is_dashing() -> bool:
+	return _dash_remaining > 0.0
+
+
+func invulnerable(now: float) -> bool:
+	return _dodge_start >= 0.0 and now >= _dodge_start and (now - _dodge_start) <= Tuning.PLAYER_DODGE_IFRAMES
+
+
+func is_in_perfect_dodge_window(now: float) -> bool:
+	return _dodge_start >= 0.0 and CombatStats.is_perfect_dodge(now - _dodge_start)
+
+
+func trigger_perfect_dodge() -> void:
+	has_free_resonance = true
+	_slowmo_remaining = Tuning.PLAYER_SLOWMO_TIME
+	Engine.time_scale = Tuning.PLAYER_SLOWMO_SCALE
+
+
+func restore_time_scale() -> void:
+	_slowmo_remaining = 0.0
+	Engine.time_scale = 1.0
+
+
+func _tick_slowmo(delta: float) -> void:
+	if _slowmo_remaining <= 0.0:
+		return
+	var unscaled_delta: float = delta / maxf(Engine.time_scale, 0.01)
+	_slowmo_remaining -= unscaled_delta
+	if _slowmo_remaining <= 0.0:
+		restore_time_scale()
+
+
+func _sync_visual(delta: float) -> void:
+	if visual == null:
+		return
+	var target_yaw: float = atan2(-facing.x, -facing.y)
+	visual.rotation.y = lerp_angle(visual.rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
+
+
+func _get_lock_candidates() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for n: Node in get_tree().get_nodes_in_group(&"combat_target"):
+		if n is Node3D:
+			out.append(n as Node3D)
+	return out

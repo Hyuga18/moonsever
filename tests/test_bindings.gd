@@ -98,6 +98,12 @@ func test_left_and_right_modifier_locations_are_distinct() -> void:
 	assert_eq((right_ev as InputEventKey).physical_keycode, KEY_SHIFT)
 	assert_eq((left_ev as InputEventKey).location, KEY_LOCATION_LEFT)
 	assert_eq((right_ev as InputEventKey).location, KEY_LOCATION_RIGHT)
+	assert_eq(BindingsScript.event_to_code(left_ev), "ShiftLeft")
+	assert_eq(BindingsScript.event_to_code(right_ev), "ShiftRight")
+	assert_eq(BindingsScript.code_to_label("Mouse0"), "Left click")
+	assert_eq(BindingsScript.code_to_label("KeyE"), "E")
+	assert_eq(BindingsScript.code_to_label("ShiftLeft"), "Left Shift")
+	assert_eq(BindingsScript.code_to_label("Escape"), "Esc")
 
 
 func test_corrupt_or_empty_config_falls_back_to_defaults() -> void:

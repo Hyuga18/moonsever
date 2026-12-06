@@ -1,7 +1,10 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene format=3 uid="uid://bnbgmpmk4540"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
-[ext_resource type="Script" path="res://scripts/world/sky_controller.gd" id="2_sky"]
+[ext_resource type="Script" uid="uid://0a4f82jix8nq" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://61jk0q77dxus" path="res://scripts/world/sky_controller.gd" id="2_sky"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/ui/controls_menu.tscn" id="4_controls"]
+[ext_resource type="Script" path="res://scripts/world/target_dummy.gd" id="5_dummy"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.486, 0.243, 0.322, 1)
@@ -35,43 +38,42 @@ size = Vector2(120, 120)
 
 [sub_resource type="WorldBoundaryShape3D" id="WorldBoundaryShape3D_1"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_marker"]
-albedo_color = Color(0.184, 0.231, 0.361, 1)
-roughness = 0.6
-
-[sub_resource type="BoxMesh" id="BoxMesh_1"]
-material = SubResource("StandardMaterial3D_marker")
-size = Vector3(1.2, 2.4, 1.2)
-
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=884976783]
 script = ExtResource("1_main")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2037114893]
 environment = SubResource("Environment_1")
 
-[node name="MoonLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.5, -0.324, 0.803, 0, 0.927, 0.375, -0.866, -0.187, 0.464, 0, 20, 0)
+[node name="MoonLight" type="DirectionalLight3D" parent="." unique_id=71969518]
+transform = Transform3D(0.5, 0.324419, -0.802965, 0, 0.927184, 0.374607, 0.866025, -0.187303, 0.463592, 0, 20, 0)
 light_color = Color(1, 0.706, 0.478, 1)
 light_energy = 2.0
 shadow_enabled = true
 
-[node name="SkyController" type="Node3D" parent="." node_paths=PackedStringArray("world_environment", "moon_light")]
+[node name="SkyController" type="Node3D" parent="." unique_id=134724216 node_paths=PackedStringArray("world_environment", "moon_light")]
 script = ExtResource("2_sky")
 world_environment = NodePath("../WorldEnvironment")
 moon_light = NodePath("../MoonLight")
 
-[node name="Ground" type="StaticBody3D" parent="."]
+[node name="Ground" type="StaticBody3D" parent="." unique_id=2135646287]
+collision_layer = 1
+collision_mask = 0
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Ground"]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Ground" unique_id=1336939008]
 mesh = SubResource("PlaneMesh_1")
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Ground"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ground" unique_id=500431842]
 shape = SubResource("WorldBoundaryShape3D_1")
 
-[node name="Marker" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
-mesh = SubResource("BoxMesh_1")
+[node name="Player" parent="." instance=ExtResource("3_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 6)
 
-[node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.928, 0.371, 0, -0.371, 0.928, 0, 6, 12)
-fov = 60.0
+[node name="TargetDummyA" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+script = ExtResource("5_dummy")
+
+[node name="TargetDummyB" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.5, 0, -2.5)
+script = ExtResource("5_dummy")
+
+[node name="ControlsMenu" parent="." instance=ExtResource("4_controls")]
