@@ -1,3 +1,4 @@
-node_modules
-dist
+.godot/
+builds/
+*.translation
 .DS_Store
