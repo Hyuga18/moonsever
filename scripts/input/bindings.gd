@@ -165,7 +165,7 @@ static func deserialize(raw: String) -> Dictionary:
 	if raw.strip_edges().is_empty() or raw.length() > _MAX_CONFIG_BYTES:
 		return result
 	# Guard ConfigFile's VariantParser against embedded Object/Resource instantiation.
-	if raw.containsn("Object(") or raw.containsn("Resource(") or raw.containsn("SubResource(") or raw.containsn("ExtResource("):
+	if raw.containsn("Object") or raw.containsn("Resource"):
 		return result
 
 	var cfg := ConfigFile.new()
@@ -211,6 +211,9 @@ static func load_from_disk(path: String = CONFIG_PATH) -> Dictionary:
 		return _clone(InputActions.default_bindings())
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
+		return _clone(InputActions.default_bindings())
+	if file.get_length() > _MAX_CONFIG_BYTES:
+		file.close()
 		return _clone(InputActions.default_bindings())
 	var text: String = file.get_as_text()
 	file.close()
@@ -265,6 +268,87 @@ static func code_to_event(code: String) -> InputEvent:
 				return f_ev
 
 	return null
+
+
+static func event_to_code(ev: InputEvent) -> String:
+	if ev is InputEventMouseButton:
+		var mb: MouseButton = (ev as InputEventMouseButton).button_index
+		for code: String in _MOUSE_BUTTONS:
+			if (_MOUSE_BUTTONS[code] as MouseButton) == mb:
+				return code
+		return ""
+
+	if ev is InputEventKey:
+		var key_ev: InputEventKey = ev as InputEventKey
+		var keycode: Key = key_ev.physical_keycode if key_ev.physical_keycode != KEY_NONE else key_ev.keycode
+		if keycode == KEY_SHIFT:
+			return "ShiftRight" if key_ev.location == KEY_LOCATION_RIGHT else "ShiftLeft"
+		if keycode == KEY_CTRL:
+			return "ControlRight" if key_ev.location == KEY_LOCATION_RIGHT else "ControlLeft"
+		if keycode == KEY_ALT:
+			return "AltRight" if key_ev.location == KEY_LOCATION_RIGHT else "AltLeft"
+		for code: String in _SPECIAL_KEYS:
+			if (_SPECIAL_KEYS[code] as Key) == keycode:
+				return code
+		if keycode >= KEY_A and keycode <= KEY_Z:
+			return "Key%s" % String.chr(65 + (int(keycode) - int(KEY_A)))
+		if keycode >= KEY_0 and keycode <= KEY_9:
+			return "Digit%s" % String.chr(48 + (int(keycode) - int(KEY_0)))
+		if keycode >= KEY_F1 and keycode <= KEY_F12:
+			return "F%d" % (1 + (int(keycode) - int(KEY_F1)))
+	return ""
+
+
+static func code_to_label(code: String) -> String:
+	match code:
+		"Mouse0":
+			return "Left click"
+		"Mouse1":
+			return "Middle click"
+		"Mouse2":
+			return "Right click"
+		"Mouse3":
+			return "Mouse 4"
+		"Mouse4":
+			return "Mouse 5"
+		"ShiftLeft":
+			return "Left Shift"
+		"ShiftRight":
+			return "Right Shift"
+		"ControlLeft":
+			return "Left Ctrl"
+		"ControlRight":
+			return "Right Ctrl"
+		"AltLeft":
+			return "Left Alt"
+		"AltRight":
+			return "Right Alt"
+		"Escape":
+			return "Esc"
+		"ArrowUp":
+			return "Up"
+		"ArrowDown":
+			return "Down"
+		"ArrowLeft":
+			return "Left"
+		"ArrowRight":
+			return "Right"
+		_:
+			if code.length() == 4 and code.begins_with("Key"):
+				return code.substr(3)
+			if code.length() == 6 and code.begins_with("Digit"):
+				return code.substr(5)
+			return code
+
+
+static func action_label(bindings: Dictionary, action: StringName) -> String:
+	var codes: Variant = bindings.get(action, [])
+	if not (codes is Array):
+		return ""
+	var labels: PackedStringArray = PackedStringArray()
+	for code: Variant in codes:
+		labels.append(code_to_label(String(code)))
+	return " / ".join(labels)
 
 
 static func apply_to_input_map(bindings: Dictionary) -> void:

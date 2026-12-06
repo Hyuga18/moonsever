@@ -1,6 +1,12 @@
 class_name Tuning
 extends RefCounted
 
+# Physics collision layers (bitmasks)
+const LAYER_WORLD: int = 1
+const LAYER_PLAYER: int = 2
+const LAYER_ENEMY: int = 4
+const LAYER_PROJECTILE: int = 8
+
 # Player
 const PLAYER_HP: float = 100.0
 const PLAYER_WALK: float = 6.0
