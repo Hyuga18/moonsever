@@ -50,7 +50,7 @@ script = ExtResource("1_main")
 environment = SubResource("Environment_1")
 
 [node name="MoonLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.5, -0.324, 0.803, 0, 0.927, 0.375, -0.866, -0.187, 0.464, 0, 20, 0)
+transform = Transform3D(0.5, 0.324419, -0.802965, 0, 0.927184, 0.374607, 0.866025, -0.187303, 0.463592, 0, 20, 0)
 light_color = Color(1, 0.706, 0.478, 1)
 light_energy = 2.0
 shadow_enabled = true
@@ -73,5 +73,5 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
 mesh = SubResource("BoxMesh_1")
 
 [node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.928, 0.371, 0, -0.371, 0.928, 0, 6, 12)
+transform = Transform3D(1, 0, 0, 0, 0.927184, 0.374607, 0, -0.374607, 0.927184, 0, 6, 12)
 fov = 60.0
