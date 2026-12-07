@@ -5,6 +5,9 @@ var stats: CombatStats = CombatStats.new(Tuning.PLAYER_HP, Tuning.PLAYER_HP, Tun
 var sim_time: float = 0.0
 var facing: Vector2 = Vector2(0.0, -1.0)
 var has_free_resonance: bool = false
+var grabbed: bool = false
+
+const _GRAB_SPEED_SCALE: float = 0.35
 
 var _dodge_start: float = -100.0
 var _dash_remaining: float = 0.0
@@ -53,8 +56,9 @@ func _physics_process(delta: float) -> void:
 		velocity.x = _dash_velocity.x
 		velocity.z = _dash_velocity.y
 	else:
-		velocity.x = wish_dir.x * Tuning.PLAYER_WALK
-		velocity.z = wish_dir.y * Tuning.PLAYER_WALK
+		var walk_speed: float = Tuning.PLAYER_WALK * (_GRAB_SPEED_SCALE if grabbed else 1.0)
+		velocity.x = wish_dir.x * walk_speed
+		velocity.z = wish_dir.y * walk_speed
 
 	if not is_on_floor():
 		velocity.y -= Tuning.PLAYER_GRAVITY * delta
@@ -93,22 +97,44 @@ func dash_to(dir: Vector2, dist: float, duration: float) -> void:
 	_dash_velocity = d * (dist / duration)
 
 
+const _BLINK_STEP_LEN: float = 2.0
+const _BLINK_SUBSTEP_UP: float = 0.6
+
+
 func blink_to(dir: Vector2, dist: float) -> void:
-	if dist <= 0.0:
+	if dist <= 0.0 or not is_finite(dist) or not dir.is_finite():
 		return
 	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else facing
 	facing = d
 	_dash_remaining = 0.0
 	_dash_velocity = Vector2.ZERO
+	var grounded: bool = is_on_floor() or test_move(global_transform, Vector3.DOWN * 0.15)
+	var steps: int = maxi(1, int(ceilf(dist / _BLINK_STEP_LEN)))
+	var step_vec := Vector3(d.x * (dist / float(steps)), 0.0, d.y * (dist / float(steps)))
 	var prev_mask: int = collision_mask
-	# Ignore enemies during Moonlight blink while keeping solid world walls intact.
+	# Ignore enemies during Moonlight blink; step up only when grounded so hills climb smoothly without mid-air fence vaulting.
 	collision_mask = prev_mask & ~Tuning.LAYER_ENEMY
-	move_and_collide(Vector3(d.x * dist, 0.0, d.y * dist))
+	for _i: int in range(steps):
+		var rose: float = 0.0
+		if grounded:
+			var before_y: float = global_position.y
+			move_and_collide(Vector3.UP * _BLINK_SUBSTEP_UP)
+			rose = global_position.y - before_y
+		var hit: KinematicCollision3D = move_and_collide(step_vec)
+		if grounded:
+			var floor_hit: KinematicCollision3D = move_and_collide(Vector3.DOWN * (rose + _BLINK_SUBSTEP_UP))
+			grounded = floor_hit != null
+		if hit != null:
+			break
 	collision_mask = prev_mask
 
 
 func is_dashing() -> bool:
 	return _dash_remaining > 0.0
+
+
+func is_dodging() -> bool:
+	return _dodge_start >= 0.0 and sim_time >= _dodge_start and (sim_time - _dodge_start) <= Tuning.PLAYER_DODGE_TIME
 
 
 func invulnerable(now: float) -> bool:
@@ -149,6 +175,6 @@ func _sync_visual(delta: float) -> void:
 func _get_lock_candidates() -> Array[Node3D]:
 	var out: Array[Node3D] = []
 	for n: Node in get_tree().get_nodes_in_group(&"combat_target"):
-		if n is Node3D:
+		if n is Node3D and CameraRig.is_lockable(n as Node3D):
 			out.append(n as Node3D)
 	return out

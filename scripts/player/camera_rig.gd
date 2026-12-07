@@ -7,6 +7,9 @@ const LOCK_ON_RANGE: float = 24.0
 const MIN_PITCH: float = -1.134464 # -65 deg
 const MAX_PITCH: float = 0.610865  # +35 deg
 const MOUSE_SENSITIVITY: float = 0.0025
+const SHOULDER_OFFSET_X: float = 0.65
+const SHOULDER_OFFSET_Y: float = 0.2
+const SHOULDER_WALL_MARGIN: float = 0.25
 
 var yaw: float = 0.0
 var pitch: float = -0.30
@@ -40,6 +43,14 @@ func forward_xz() -> Vector2:
 	return Vector2(-sin(yaw), -cos(yaw)).normalized()
 
 
+static func is_lockable(node: Node3D) -> bool:
+	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.visible:
+		return false
+	if node.has_method(&"is_revealed") and not bool(node.call(&"is_revealed")):
+		return false
+	return true
+
+
 func toggle_lock_on(player_pos: Vector3, facing: Vector2, candidates: Array[Node3D]) -> void:
 	if is_instance_valid(lock_target):
 		lock_target = null
@@ -48,7 +59,7 @@ func toggle_lock_on(player_pos: Vector3, facing: Vector2, candidates: Array[Node
 	var target_dicts: Array[Dictionary] = []
 	var by_id: Dictionary = {}
 	for node: Node3D in candidates:
-		if not is_instance_valid(node) or not node.visible:
+		if not is_lockable(node):
 			continue
 		var id: int = node.get_instance_id()
 		by_id[id] = node
@@ -77,7 +88,7 @@ func update_camera(delta: float, player_pos: Vector3) -> void:
 	var target_length: float = BASE_SPRING_LENGTH
 	if is_instance_valid(lock_target):
 		var dist: float = player_pos.distance_to(lock_target.global_position)
-		if not lock_target.visible or dist > LOCK_ON_RANGE * 1.35:
+		if not is_lockable(lock_target) or dist > LOCK_ON_RANGE * 1.35:
 			lock_target = null
 		else:
 			var to_target: Vector3 = (lock_target.global_position + Vector3(0.0, 1.0, 0.0)) - global_position
@@ -93,6 +104,30 @@ func update_camera(delta: float, player_pos: Vector3) -> void:
 	rotation = Vector3(pitch, yaw, 0.0)
 	if _spring_arm != null:
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, target_length, 1.0 - exp(-8.0 * delta))
+		_update_shoulder_clearance(delta)
+
+
+func _update_shoulder_clearance(delta: float) -> void:
+	if _camera == null or get_world_3d() == null:
+		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if space == null:
+		return
+	var center_local := Vector3(0.0, SHOULDER_OFFSET_Y, _camera.position.z)
+	var from_world: Vector3 = _spring_arm.to_global(center_local)
+	var right_world: Vector3 = _spring_arm.global_transform.basis.x.normalized()
+	var probe_dist: float = SHOULDER_OFFSET_X + SHOULDER_WALL_MARGIN
+	var ray := PhysicsRayQueryParameters3D.create(from_world, from_world + right_world * probe_dist, Tuning.LAYER_WORLD)
+	ray.hit_from_inside = true
+	var hit: Dictionary = space.intersect_ray(ray)
+	var target_x: float = SHOULDER_OFFSET_X
+	if not hit.is_empty():
+		var hit_dist: float = from_world.distance_to(hit["position"] as Vector3)
+		target_x = maxf(0.0, hit_dist - SHOULDER_WALL_MARGIN)
+	if target_x < _camera.position.x:
+		_camera.position.x = target_x
+	else:
+		_camera.position.x = lerpf(_camera.position.x, target_x, 1.0 - exp(-12.0 * delta))
 
 
 func get_camera() -> Camera3D:
