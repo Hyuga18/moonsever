@@ -7,12 +7,14 @@ const OUTCOME_LOST: StringName = &"lost"
 
 var t: float = 0.0
 var boss_awake: bool = false
+var clock_frozen: bool = false
 var outcome: StringName = OUTCOME_RUNNING
 
 
 func reset() -> void:
 	t = 0.0
 	boss_awake = false
+	clock_frozen = false
 	outcome = OUTCOME_RUNNING
 
 
@@ -22,7 +24,7 @@ func wake_boss() -> void:
 
 
 func tick(dt: float) -> void:
-	if outcome != OUTCOME_RUNNING or boss_awake or not is_finite(dt) or dt <= 0.0:
+	if outcome != OUTCOME_RUNNING or boss_awake or clock_frozen or not is_finite(dt) or dt <= 0.0:
 		return
 	t = minf(Tuning.NIGHT_LENGTH, t + dt)
 	if t >= Tuning.NIGHT_BOSS_WAKE_AT:

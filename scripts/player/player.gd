@@ -7,6 +7,7 @@ var facing: Vector2 = Vector2(0.0, -1.0)
 var has_free_resonance: bool = false
 var grabbed: bool = false
 var external_pull: Vector2 = Vector2.ZERO
+var allow_dodge_cancel: bool = false
 
 const _GRAB_SPEED_SCALE: float = 0.35
 
@@ -48,7 +49,7 @@ func _physics_process(delta: float) -> void:
 	if wish_dir.length_squared() > 1.0:
 		wish_dir = wish_dir.normalized()
 
-	if Input.is_action_just_pressed(InputActions.DODGE) and not is_dashing():
+	if Input.is_action_just_pressed(InputActions.DODGE) and (allow_dodge_cancel or not is_dashing()):
 		var dodge_dir: Vector2 = wish_dir.normalized() if wish_dir.length_squared() > 0.01 else facing
 		start_dodge(dodge_dir)
 
@@ -92,6 +93,7 @@ func reset_state(spawn_pos: Vector3) -> void:
 	has_free_resonance = false
 	grabbed = false
 	external_pull = Vector2.ZERO
+	allow_dodge_cancel = false
 	_dodge_start = -100.0
 	_dash_remaining = 0.0
 	_dash_velocity = Vector2.ZERO

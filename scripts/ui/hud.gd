@@ -93,6 +93,7 @@ class CrosshairView:
 var _hud_root: Control
 var _clock_label: Label
 var _phase_label: Label
+var _sandbox_badge: PanelContainer
 var _boss_panel: PanelContainer
 var _boss_phase_label: Label
 var _boss_bar_fill: ColorRect
@@ -130,6 +131,7 @@ var _disp_spirit: float = 0.5
 var _disp_boss: float = 1.0
 var _last_flare_charges: int = -1
 var _last_active_style: StringName = &""
+var _last_sandbox_active: bool = false
 
 
 func _ready() -> void:
@@ -174,6 +176,14 @@ func get_flare_key_text() -> String:
 
 func is_end_screen_visible() -> bool:
 	return _end_overlay != null and _end_overlay.visible
+
+
+func is_sandbox_badge_visible() -> bool:
+	return _sandbox_badge != null and _sandbox_badge.visible
+
+
+func get_phase_text() -> String:
+	return _phase_label.text if _phase_label != null else ""
 
 
 func get_outcome_title() -> String:
@@ -275,12 +285,22 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 		var next_cd: String = "%.1f" % left if left > 0.05 else ""
 		_form_rings[i].set_ring(accent, names[i], next_ratio, next_cd)
 
+	var sandbox_active: bool = bool(state.get("sandbox_active", false))
+	if sandbox_active != _last_sandbox_active:
+		_last_sandbox_active = sandbox_active
+		if _sandbox_badge != null:
+			_sandbox_badge.visible = sandbox_active
+
 	var night_t: float = float(state.get("night_t", 0.0))
 	var boss_awake: bool = bool(state.get("boss_awake", false))
+	var clock_frozen: bool = bool(state.get("clock_frozen", false))
 	var boss_phase: StringName = state.get("boss_phase", MatronBrain.PHASE_ASLEEP) as StringName
 	_clock_label.text = "%s / %s" % [NightState.format_seconds(night_t), NightState.format_seconds(Tuning.NIGHT_LENGTH)]
 	if boss_awake and boss_phase != MatronBrain.PHASE_DEFEATED:
 		_phase_label.text = "Boss awake · clock frozen"
+		_phase_label.add_theme_color_override("font_color", _AMBER)
+	elif clock_frozen:
+		_phase_label.text = "Clock frozen"
 		_phase_label.add_theme_color_override("font_color", _AMBER)
 	elif night_t < Tuning.NIGHT_LENGTH * 0.25:
 		_phase_label.text = "Dusk"
@@ -462,6 +482,23 @@ func _build_ui() -> void:
 	_phase_label.add_theme_font_size_override("font_size", 13)
 	_phase_label.add_theme_color_override("font_color", _TEXT_MUTED)
 	clock_row.add_child(_phase_label)
+
+	_sandbox_badge = PanelContainer.new()
+	_sandbox_badge.visible = false
+	_sandbox_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb_style: StyleBoxFlat = _make_box(Color(0.26, 0.17, 0.06, 0.92), _AMBER, 1, 5)
+	sb_style.content_margin_left = 8
+	sb_style.content_margin_right = 8
+	sb_style.content_margin_top = 2
+	sb_style.content_margin_bottom = 2
+	_sandbox_badge.add_theme_stylebox_override("panel", sb_style)
+	clock_row.add_child(_sandbox_badge)
+
+	var sb_lbl := Label.new()
+	sb_lbl.text = "SANDBOX"
+	sb_lbl.add_theme_font_size_override("font_size", 11)
+	sb_lbl.add_theme_color_override("font_color", _AMBER)
+	_sandbox_badge.add_child(sb_lbl)
 
 	_boss_panel = PanelContainer.new()
 	_boss_panel.visible = false

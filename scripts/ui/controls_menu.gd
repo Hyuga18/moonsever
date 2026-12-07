@@ -3,6 +3,14 @@ extends CanvasLayer
 
 signal bindings_changed(bindings: Dictionary)
 signal menu_closed()
+signal sandbox_flag_toggled(key: StringName, enabled: bool)
+signal sandbox_all_toggled(enabled: bool)
+signal sandbox_action_requested(action: StringName)
+
+const SANDBOX_ACTION_WAKE_MATRON: StringName = &"wake_matron"
+const SANDBOX_ACTION_SPAWN_HUSK: StringName = &"spawn_husk"
+const SANDBOX_ACTION_SPAWN_WAILER: StringName = &"spawn_wailer"
+const SANDBOX_ACTION_RESET_RUN: StringName = &"reset_run"
 
 const _BG_DIM := Color(0.03, 0.045, 0.085, 0.78)
 const _PANEL_BG := Color(0.055, 0.078, 0.145, 0.96)
@@ -10,6 +18,8 @@ const _PANEL_BORDER := Color(0.18, 0.24, 0.38, 1.0)
 const _BTN_BG := Color(0.10, 0.14, 0.24, 1.0)
 const _BTN_HOVER := Color(0.14, 0.20, 0.33, 1.0)
 const _BTN_PRESS := Color(0.08, 0.11, 0.20, 1.0)
+const _TOGGLE_ON_BG := Color(0.26, 0.17, 0.07, 0.96)
+const _TOGGLE_ON_HOVER_BG := Color(0.35, 0.23, 0.09, 0.98)
 const _FOCUS_AMBER := Color(0.90, 0.61, 0.31, 1.0)
 const _TEXT_PRIMARY := Color(0.95, 0.91, 0.84, 1.0)
 const _TEXT_MUTED := Color(0.64, 0.71, 0.84, 1.0)
@@ -31,8 +41,10 @@ var _backdrop: ColorRect
 var _panel: PanelContainer
 var _pause_box: VBoxContainer
 var _controls_box: VBoxContainer
+var _sandbox_box: VBoxContainer
 var _resume_btn: Button
 var _open_controls_btn: Button
+var _open_sandbox_btn: Button
 var _conflict_panel: PanelContainer
 var _conflict_label: Label
 var _swap_btn: Button
@@ -40,6 +52,15 @@ var _cancel_conflict_btn: Button
 var _rows_box: VBoxContainer
 var _status_label: Label
 var _action_buttons: Dictionary = {}
+var _sandbox_view: SandboxState = SandboxState.new()
+var _sandbox_toggle_buttons: Dictionary = {}
+var _sandbox_all_btn: Button
+var _sandbox_status_label: Label
+var _toggle_on_style: StyleBoxFlat
+var _toggle_on_hover_style: StyleBoxFlat
+var _toggle_off_style: StyleBoxFlat
+var _toggle_off_hover_style: StyleBoxFlat
+var _focus_ring_style: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -50,6 +71,7 @@ func _ready() -> void:
 	if _bindings.is_empty():
 		_bindings = InputActions.default_bindings()
 		_refresh_rows()
+	_refresh_sandbox_ui()
 
 
 func setup(initial_bindings: Dictionary, save_path: String = BindingsStore.CONFIG_PATH) -> void:
@@ -66,6 +88,50 @@ func is_open() -> bool:
 	return visible
 
 
+func is_sandbox_open() -> bool:
+	return visible and _sandbox_box != null and _sandbox_box.visible
+
+
+func sync_sandbox(flags: Dictionary) -> void:
+	for key: StringName in SandboxState.KEYS:
+		_sandbox_view.set_flag(key, bool(flags.get(key, false)))
+	_refresh_sandbox_ui()
+
+
+func set_sandbox_status(msg: String) -> void:
+	if _sandbox_status_label != null:
+		_sandbox_status_label.text = msg
+
+
+func get_sandbox_status() -> String:
+	return _sandbox_status_label.text if _sandbox_status_label != null else ""
+
+
+func get_sandbox_toggle_text(key: StringName) -> String:
+	var btn: Variant = _sandbox_toggle_buttons.get(key, null)
+	if btn is Button:
+		return (btn as Button).text
+	return ""
+
+
+func get_sandbox_pause_button_text() -> String:
+	return _open_sandbox_btn.text if _open_sandbox_btn != null else ""
+
+
+func request_sandbox_toggle(key: StringName) -> void:
+	if not SandboxState.KEYS.has(key):
+		return
+	sandbox_flag_toggled.emit(key, not _sandbox_view.get_flag(key))
+
+
+func request_sandbox_all() -> void:
+	sandbox_all_toggled.emit(not _sandbox_view.are_all_active())
+
+
+func request_sandbox_action(action: StringName) -> void:
+	sandbox_action_requested.emit(action)
+
+
 func capturing_action() -> StringName:
 	return _capturing
 
@@ -74,40 +140,47 @@ func has_pending_conflict() -> bool:
 	return _pending_other != &""
 
 
-func open_pause() -> void:
+func _open_view(target_box: VBoxContainer) -> bool:
 	if pause_locked:
-		return
+		return false
 	_clear_capture_and_conflict()
 	var was_open: bool = visible
 	if not was_open:
 		_previous_mouse_mode = Input.mouse_mode
-	visible = true
-	_pause_box.visible = true
-	_controls_box.visible = false
+		visible = true
+	_pause_box.visible = (target_box == _pause_box)
+	_controls_box.visible = (target_box == _controls_box)
+	_sandbox_box.visible = (target_box == _sandbox_box)
 	get_tree().paused = true
 	BindingsStore.release_all_actions()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not was_open:
 		_animate_open()
+	return true
+
+
+func open_pause() -> void:
+	if not _open_view(_pause_box):
+		return
 	_resume_btn.grab_focus()
 
 
 func open_controls() -> void:
-	if pause_locked:
+	if not _open_view(_controls_box):
 		return
-	_clear_capture_and_conflict()
-	if not visible:
-		_previous_mouse_mode = Input.mouse_mode
-		visible = true
-		get_tree().paused = true
-		BindingsStore.release_all_actions()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		_animate_open()
-	_pause_box.visible = false
-	_controls_box.visible = true
 	_status_label.text = ""
 	_refresh_rows()
 	var first_btn: Variant = _action_buttons.get(InputActions.MOVE_F, null)
+	if first_btn is Button:
+		(first_btn as Button).grab_focus()
+
+
+func open_sandbox() -> void:
+	if not _open_view(_sandbox_box):
+		return
+	_sandbox_status_label.text = ""
+	_refresh_sandbox_ui()
+	var first_btn: Variant = _sandbox_toggle_buttons.get(SandboxState.KEY_UNLIMITED_SPIRIT, null)
 	if first_btn is Button:
 		(first_btn as Button).grab_focus()
 
@@ -250,7 +323,7 @@ func _input(event: InputEvent) -> void:
 				open_pause()
 			elif has_pending_conflict():
 				cancel_conflict()
-			elif _controls_box.visible:
+			elif _controls_box.visible or _sandbox_box.visible:
 				open_pause()
 			else:
 				close_menu()
@@ -308,6 +381,30 @@ func _refresh_rows() -> void:
 			btn.text = "Press key or mouse..."
 		else:
 			btn.text = BindingsStore.action_label(_bindings, action)
+
+
+func _apply_toggle_visual(btn: Button, active: bool, inactive_font: Color) -> void:
+	if _toggle_on_style != null and _toggle_off_style != null:
+		btn.add_theme_stylebox_override("normal", _toggle_on_style if active else _toggle_off_style)
+		btn.add_theme_stylebox_override("hover", _toggle_on_hover_style if active else _toggle_off_hover_style)
+	var col: Color = _FOCUS_AMBER if active else inactive_font
+	btn.add_theme_color_override("font_color", col)
+	btn.add_theme_color_override("font_hover_color", _FOCUS_AMBER if active else _TEXT_PRIMARY)
+	btn.add_theme_color_override("font_focus_color", _FOCUS_AMBER if active else _TEXT_PRIMARY)
+
+
+func _refresh_sandbox_ui() -> void:
+	for key: StringName in _sandbox_toggle_buttons:
+		var btn: Button = _sandbox_toggle_buttons[key] as Button
+		var active: bool = _sandbox_view.get_flag(key)
+		btn.text = "ON" if active else "OFF"
+		_apply_toggle_visual(btn, active, _TEXT_MUTED)
+	if _sandbox_all_btn != null:
+		_sandbox_all_btn.text = "All Off" if _sandbox_view.are_all_active() else "All On"
+	if _open_sandbox_btn != null:
+		var any_on: bool = _sandbox_view.is_any_active()
+		_open_sandbox_btn.text = "Sandbox (Active)" if any_on else "Sandbox"
+		_apply_toggle_visual(_open_sandbox_btn, any_on, _TEXT_PRIMARY)
 
 
 func _make_stylebox(bg: Color, border: Color, border_width: int = 1, radius: int = 8) -> StyleBoxFlat:
@@ -385,6 +482,22 @@ func _build_ui() -> void:
 	_style_button(_open_controls_btn)
 	_open_controls_btn.pressed.connect(open_controls)
 	_pause_box.add_child(_open_controls_btn)
+
+	_toggle_on_style = _make_stylebox(_TOGGLE_ON_BG, _FOCUS_AMBER, 2, 8)
+	_toggle_on_hover_style = _make_stylebox(_TOGGLE_ON_HOVER_BG, _FOCUS_AMBER, 2, 8)
+	_toggle_off_style = _make_stylebox(_BTN_BG, _PANEL_BORDER, 1, 8)
+	_toggle_off_hover_style = _make_stylebox(_BTN_HOVER, _FOCUS_AMBER, 1, 8)
+	_focus_ring_style = _make_stylebox(Color(0, 0, 0, 0), _FOCUS_AMBER, 2, 8)
+	_focus_ring_style.draw_center = false
+
+	_open_sandbox_btn = Button.new()
+	_open_sandbox_btn.text = "Sandbox"
+	_open_sandbox_btn.custom_minimum_size = Vector2(140, 40)
+	_open_sandbox_btn.add_theme_font_size_override("font_size", 15)
+	_open_sandbox_btn.add_theme_stylebox_override("pressed", _make_stylebox(_BTN_PRESS, _FOCUS_AMBER, 2, 8))
+	_open_sandbox_btn.add_theme_stylebox_override("focus", _focus_ring_style)
+	_open_sandbox_btn.pressed.connect(open_sandbox)
+	_pause_box.add_child(_open_sandbox_btn)
 
 	# Controls view
 	_controls_box = VBoxContainer.new()
@@ -489,3 +602,100 @@ func _build_ui() -> void:
 	_style_button(back_btn, true)
 	back_btn.pressed.connect(open_pause)
 	footer.add_child(back_btn)
+
+	# Sandbox view (MS-37: session-only toggles and quick spawn/boss actions)
+	_sandbox_box = VBoxContainer.new()
+	_sandbox_box.visible = false
+	_sandbox_box.add_theme_constant_override("separation", 12)
+	root_box.add_child(_sandbox_box)
+
+	var sandbox_title := Label.new()
+	sandbox_title.text = "Sandbox"
+	sandbox_title.add_theme_font_size_override("font_size", 24)
+	sandbox_title.add_theme_color_override("font_color", _TEXT_PRIMARY)
+	_sandbox_box.add_child(sandbox_title)
+
+	var sandbox_sub := Label.new()
+	sandbox_sub.text = "Session only. Leaves default rules and tuning unchanged."
+	sandbox_sub.add_theme_font_size_override("font_size", 13)
+	sandbox_sub.add_theme_color_override("font_color", _TEXT_MUTED)
+	_sandbox_box.add_child(sandbox_sub)
+
+	var toggles_box := VBoxContainer.new()
+	toggles_box.add_theme_constant_override("separation", 8)
+	_sandbox_box.add_child(toggles_box)
+
+	var toggle_pressed_style: StyleBoxFlat = _make_stylebox(_BTN_PRESS, _FOCUS_AMBER, 2, 8)
+	for key: StringName in SandboxState.KEYS:
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 12)
+		toggles_box.add_child(srow)
+
+		var slbl := Label.new()
+		slbl.text = SandboxState.display_label(key)
+		slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slbl.add_theme_color_override("font_color", _TEXT_PRIMARY)
+		slbl.add_theme_font_size_override("font_size", 15)
+		srow.add_child(slbl)
+
+		var tbtn := Button.new()
+		tbtn.custom_minimum_size = Vector2(96, 38)
+		tbtn.add_theme_font_size_override("font_size", 15)
+		tbtn.add_theme_stylebox_override("pressed", toggle_pressed_style)
+		tbtn.add_theme_stylebox_override("focus", _focus_ring_style)
+		tbtn.pressed.connect(request_sandbox_toggle.bind(key))
+		srow.add_child(tbtn)
+		_sandbox_toggle_buttons[key] = tbtn
+
+	var actions_lbl := Label.new()
+	actions_lbl.text = "Quick Actions"
+	actions_lbl.add_theme_font_size_override("font_size", 13)
+	actions_lbl.add_theme_color_override("font_color", _TEXT_MUTED)
+	_sandbox_box.add_child(actions_lbl)
+
+	var actions_grid := GridContainer.new()
+	actions_grid.columns = 2
+	actions_grid.add_theme_constant_override("h_separation", 10)
+	actions_grid.add_theme_constant_override("v_separation", 8)
+	_sandbox_box.add_child(actions_grid)
+
+	var quick_defs: Array[Array] = [
+		["Wake Matron Now", SANDBOX_ACTION_WAKE_MATRON],
+		["Spawn Husk", SANDBOX_ACTION_SPAWN_HUSK],
+		["Spawn Wailer", SANDBOX_ACTION_SPAWN_WAILER],
+		["Reset Run", SANDBOX_ACTION_RESET_RUN],
+	]
+	for item: Array in quick_defs:
+		var qbtn := Button.new()
+		qbtn.text = String(item[0])
+		qbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_button(qbtn)
+		qbtn.custom_minimum_size = Vector2(0, 38)
+		qbtn.pressed.connect(request_sandbox_action.bind(item[1] as StringName))
+		actions_grid.add_child(qbtn)
+
+	_sandbox_status_label = Label.new()
+	_sandbox_status_label.custom_minimum_size = Vector2(0, 22)
+	_sandbox_status_label.add_theme_color_override("font_color", _TEXT_MUTED)
+	_sandbox_status_label.add_theme_font_size_override("font_size", 14)
+	_sandbox_box.add_child(_sandbox_status_label)
+
+	var sb_footer := HBoxContainer.new()
+	sb_footer.add_theme_constant_override("separation", 12)
+	_sandbox_box.add_child(sb_footer)
+
+	_sandbox_all_btn = Button.new()
+	_sandbox_all_btn.text = "All On"
+	_style_button(_sandbox_all_btn)
+	_sandbox_all_btn.pressed.connect(request_sandbox_all)
+	sb_footer.add_child(_sandbox_all_btn)
+
+	var sb_spacer := Control.new()
+	sb_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sb_footer.add_child(sb_spacer)
+
+	var sb_back_btn := Button.new()
+	sb_back_btn.text = "Back"
+	_style_button(sb_back_btn, true)
+	sb_back_btn.pressed.connect(open_pause)
+	sb_footer.add_child(sb_back_btn)
