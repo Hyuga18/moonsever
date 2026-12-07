@@ -102,6 +102,8 @@ const WAILER_CD: float = 3.0
 # Hundred-Mask Matron
 const MATRON_MASKS: int = 6
 const MATRON_MASK_HP: float = 40.0
+const MATRON_MASK_ARC_RADIUS: float = 2.7
+const MATRON_MAX_AOE_MASKS: int = 2
 const MATRON_OPEN_AT: int = 4
 const MATRON_HEARTH_HP: float = 300.0
 const MATRON_LANTERNS: int = 3
@@ -152,3 +154,27 @@ const HUSK_CIRCLE_MAX: float = 4.2
 const HUSK_CIRCLE_SPEED_SCALE: float = 0.72
 
 const RESONANCE_MULT_PRESETS: Array[float] = [1.0, 1.6, 2.2]
+
+# Realms & Realm Clash (MS-20)
+const REALM_METER_MAX: float = 100.0
+const REALM_GAIN_HIT: float = 6.0
+const REALM_GAIN_SPECIAL: float = 12.0
+const REALM_DURATION: float = 8.0
+const REALM_RADIUS: float = 16.0
+const REALM_EMBER_DPS: float = 14.0
+const REALM_EMBER_TICK: float = 0.5
+const REALM_MOON_SLOW_SCALE: float = 0.35
+
+const CLASH_PROMPT_TIME: float = 1.8
+const CLASH_BAR_TIME: float = 1.5
+const CLASH_SWEET_MIN: float = 0.38
+const CLASH_SWEET_MAX: float = 0.62
+const CLASH_CURSOR_SPEED: float = 1.55
+const CLASH_WIN_STUN: float = 4.0
+const CLASH_WIN_DMG_MULT: float = 1.25
+
+# Matron Phase 3: Empty House (MS-21)
+const MATRON_EMPTY_HOUSE_HP: float = 200.0
+const MATRON_DOOR_LUNGE_DMG: float = 18.0
+const MATRON_DOOR_LUNGE_COUNT: int = 3
+const MATRON_COPY_DMG: float = 20.0

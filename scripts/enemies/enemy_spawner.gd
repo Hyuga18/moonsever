@@ -10,6 +10,7 @@ const _ProjectileScene := preload("res://scenes/enemies/wailer_projectile.tscn")
 var _player: PlayerController
 var _forms: FormRunner
 var _lantern: LanternController
+var time_scale_fn: Callable = Callable()
 
 var _nests: Array[Dictionary] = []
 var _husks: Array[HuskEnemy] = []
@@ -219,7 +220,7 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(h) or h.is_dead():
 			continue
 		var has_token: bool = _husk_tokens.has(h.get_instance_id())
-		h.step_ai(delta, _player, _forms, has_token)
+		h.step_ai(delta, _player, _forms, has_token, _time_scale_at(h.global_position))
 		if is_instance_valid(h) and not h.is_dead() and h.state == EnemyAI.HUSK_GRAB:
 			any_grabbing = true
 	_player.grabbed = any_grabbing
@@ -234,7 +235,7 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(_lantern)
 			else LanternRules.in_light(player_xz, Vector2(w.global_position.x, w.global_position.z))
 		)
-		w.step_ai(delta, _player, in_light, self)
+		w.step_ai(delta, _player, in_light, self, _time_scale_at(w.global_position))
 
 	tick_projectiles(delta)
 
@@ -245,8 +246,18 @@ func tick_projectiles(delta: float) -> void:
 		if not is_instance_valid(p) or p.is_queued_for_deletion():
 			_projectiles.remove_at(i)
 			continue
-		if not p.step(delta, _player, _forms):
+		var p_dt: float = delta * _time_scale_at(p.global_position)
+		if not p.step(p_dt, _player, _forms):
 			_projectiles.remove_at(i)
+
+
+func _time_scale_at(pos: Vector3) -> float:
+	if not time_scale_fn.is_valid():
+		return 1.0
+	var s: float = float(time_scale_fn.call(Vector2(pos.x, pos.z)))
+	if not is_finite(s):
+		return 1.0
+	return clampf(s, 0.05, 4.0)
 
 
 func _build_nest_beacon(center: Vector2) -> MeshInstance3D:

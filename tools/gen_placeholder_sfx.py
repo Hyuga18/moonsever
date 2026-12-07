@@ -134,6 +134,28 @@ def gen_wailer_windup() -> list[float]:
     return out
 
 
+def gen_realm_open() -> list[float]:
+    dur = 0.42
+    n = int(SAMPLE_RATE * dur)
+    out: list[float] = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        u = t / dur
+        freq = 110.0 - 42.0 * (u ** 0.7)
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        attack = math.sin(math.pi * 0.5 * min(1.0, t / 0.028))
+        release = math.cos(math.pi * 0.5 * max(0.0, (u - 0.55) / 0.45)) if u > 0.55 else 1.0
+        sub = math.sin(phase) * 0.78
+        shimmer = (
+            0.30 * math.sin(2.0 * math.pi * 220.0 * t)
+            + 0.24 * math.sin(2.0 * math.pi * 330.0 * t)
+            + 0.16 * math.sin(2.0 * math.pi * 495.0 * t)
+        ) * math.exp(-t * 3.8)
+        out.append((sub + shimmer) * attack * max(0.0, release))
+    return out
+
+
 def main() -> None:
     write_wav("slash.wav", gen_slash())
     write_wav("impact.wav", gen_impact())
@@ -141,7 +163,8 @@ def main() -> None:
     write_wav("eclipse.wav", gen_eclipse())
     write_wav("resonance.wav", gen_resonance())
     write_wav("wailer_windup.wav", gen_wailer_windup())
-    print(f"Generated 6 placeholder WAV files in {OUT_DIR}/")
+    write_wav("realm_open.wav", gen_realm_open())
+    print(f"Generated 7 placeholder WAV files in {OUT_DIR}/")
 
 
 if __name__ == "__main__":

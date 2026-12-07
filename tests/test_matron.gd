@@ -80,8 +80,10 @@ func test_matron_lanterns_cap_at_three_burn_thirty_dps_and_defeat_at_zero() -> v
 
 	b.tick(9.0)
 	assert_almost_eq(b.hearth_hp, 0.0, 0.001)
-	assert_eq(b.phase, BrainScript.PHASE_DEFEATED)
+	assert_eq(b.phase, BrainScript.PHASE_EMPTY_HOUSE)
 	assert_false(b.hit_hearth(10.0))
+	assert_true(b.hit_empty_house(Tuning.MATRON_EMPTY_HOUSE_HP))
+	assert_eq(b.phase, BrainScript.PHASE_DEFEATED)
 
 
 func test_matron_summon_respects_15s_cooldown() -> void:
@@ -145,7 +147,10 @@ func test_matron_scene_ember_lights_lantern_cry_fires_five_and_camera_pulls_back
 	hearth.take_hit({"dmg": 2.5, "element": Arsenal.STYLE_EMBER, "dot": true})
 	assert_eq(matron.brain.lit_lanterns, 1)
 
-	# Reset after Moonlight kill restores warm ember hearth emission
+	# Hearth 0 transitions to Empty House Phase 3; defeating core defeats Matron and reset restores ember emission
+	hearth.take_hit({"dmg": 999.0, "element": Arsenal.STYLE_MOON})
+	assert_eq(matron.brain.phase, BrainScript.PHASE_EMPTY_HOUSE)
+	assert_false(matron.is_defeated())
 	hearth.take_hit({"dmg": 999.0, "element": Arsenal.STYLE_MOON})
 	assert_true(matron.is_defeated())
 	matron.reset_boss(456)

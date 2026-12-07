@@ -17,11 +17,15 @@ const _SANDBOX_LATERAL_OFFSETS: Array[float] = [0.0, -2.2, 2.2, -3.8, 3.8]
 
 var night: NightState = NightState.new()
 var sandbox: SandboxState = SandboxState.new()
+var realm: RealmState = RealmState.new()
 var run_seed: int = _INITIAL_RUN_SEED
 
 var _forms: FormRunner
 var _lantern: LanternController
 var _sfx: SfxPlayer
+var _realm_visual: Node3D
+var _realm_wall_mat: StandardMaterial3D
+var _realm_ring_mat: StandardMaterial3D
 var _sandbox_spawn_seq: int = 0
 var _time_since_combat: float = 0.0
 var _last_player_hp: float = Tuning.PLAYER_HP
@@ -42,9 +46,11 @@ func _ready() -> void:
 		_lantern = _player.get_node_or_null("Lantern") as LanternController
 		if _forms != null:
 			_forms.resonance_window_mult = resonance_mult
+			_forms.realm_charge_fn = Callable(realm, &"add_charge")
 			_forms.area_impact.connect(_on_area_impact)
 			_forms.hit_landed.connect(_on_player_hit_landed)
 			_forms.swing_started.connect(_on_player_swing_started)
+			_forms.form_cast.connect(_on_player_form_cast)
 			_forms.resonance_window_opened.connect(_on_resonance_window_opened)
 			_forms.parry_landed.connect(_on_parry_landed)
 			_forms.attack_resolved.connect(_on_attack_resolved)
@@ -55,6 +61,7 @@ func _ready() -> void:
 
 	if _enemy_spawner != null:
 		_enemy_spawner.wailer_cast_started.connect(_on_wailer_cast_started)
+		_enemy_spawner.time_scale_fn = Callable(realm, &"enemy_time_scale")
 
 	if _controls_menu != null:
 		_controls_menu.setup(bindings)
@@ -73,7 +80,10 @@ func _ready() -> void:
 
 	if _matron != null:
 		_matron.woken.connect(_on_matron_woken)
+		_matron.empty_house_entered.connect(_on_matron_empty_house_entered)
+		_matron.time_scale_fn = Callable(realm, &"enemy_time_scale")
 
+	_build_realm_visual()
 	start_run(_INITIAL_RUN_SEED)
 
 
@@ -82,6 +92,8 @@ func start_run(seed_value: int) -> void:
 	_sandbox_spawn_seq = 0
 	_time_since_combat = 0.0
 	night.reset()
+	realm.reset()
+	_sync_realm_visual()
 	get_tree().paused = false
 	BindingsStore.release_all_actions()
 
@@ -113,6 +125,7 @@ func start_run(seed_value: int) -> void:
 			_matron.setup(_player, _forms, _enemy_spawner, run_seed)
 
 	if _sky_controller != null:
+		_sky_controller.set_realm_tint(&"", 0.0)
 		_sky_controller.set_night_time(0.0)
 	_apply_sandbox_state(true)
 	if _player != null:
@@ -131,6 +144,8 @@ func _physics_process(delta: float) -> void:
 	if night.boss_awake and not was_awake and _matron != null and not _matron.is_awake() and not _matron.is_defeated():
 		_matron.wake()
 
+	_step_realm_and_clash(delta)
+
 	if _player != null:
 		if _player.stats.hp < _last_player_hp - 0.001:
 			_time_since_combat = 0.0
@@ -141,10 +156,25 @@ func _physics_process(delta: float) -> void:
 
 	var player_dead: bool = _player != null and not _player.stats.god_mode and _player.stats.hp <= 0.0
 	var boss_defeated: bool = _matron != null and _matron.is_defeated()
+	if (boss_defeated or player_dead) and (realm.is_clash_in_progress() or realm.clash_feedback_left > 0.0):
+		realm.clash_state = RealmState.CLASH_IDLE
+		realm.clash_timer = 0.0
+		realm.clash_feedback_left = 0.0
+		realm.clash_last_result = &""
+		if _matron != null:
+			_matron.clash_paused = false
 	var prev_outcome: StringName = night.outcome
 	night.resolve(player_dead, boss_defeated)
 
 	if _sky_controller != null:
+		if night.outcome == NightState.OUTCOME_WON:
+			_sky_controller.set_realm_tint(&"", 0.0)
+		elif realm.is_active():
+			_sky_controller.set_realm_tint(realm.active_style, 0.62)
+		elif _matron != null and _matron.brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
+			_sky_controller.set_realm_tint(&"empty_house", 0.78)
+		else:
+			_sky_controller.set_realm_tint(&"", 0.0)
 		var sky_t: float = 1.0 if night.outcome == NightState.OUTCOME_WON else night.t01()
 		_sky_controller.set_night_time(sky_t)
 
@@ -169,6 +199,11 @@ func _on_player_swing_started(_element: StringName) -> void:
 		_sfx.play(&"slash", 0.07, -6.0)
 
 
+func _on_player_form_cast(style: StringName, form: int) -> void:
+	if _matron != null:
+		_matron.brain.record_player_form(style, form)
+
+
 func _on_player_hit_landed(event: Dictionary) -> void:
 	_time_since_combat = 0.0
 	if bool(event.get("dot", false)):
@@ -189,7 +224,7 @@ func _on_resonance_window_opened() -> void:
 
 
 func _on_parry_landed(_reflected: bool) -> void:
-	_time_since_combat = 0.0
+	realm.add_charge(Tuning.REALM_GAIN_SPECIAL)
 	var pw: Dictionary = CombatFeel.parry_weight()
 	if _player != null:
 		_player.apply_hitstop(float(pw["hitstop"]))
@@ -219,6 +254,135 @@ func _on_resonance_window_changed(mult: float) -> void:
 
 func _on_matron_woken() -> void:
 	night.wake_boss()
+
+
+func _on_matron_empty_house_entered() -> void:
+	var opened_prompt: bool = realm.begin_clash()
+	_sync_realm_visual()
+	if _sfx != null:
+		_sfx.play(&"realm_open", 0.02, -2.5)
+	if _player != null and _player.camera_rig != null:
+		_player.camera_rig.add_shake(0.22)
+	if _matron != null:
+		if opened_prompt:
+			_matron.clash_paused = true
+		else:
+			_matron.apply_clash_result(false)
+
+
+func try_activate_realm() -> bool:
+	if _player == null or _forms == null or night.outcome != NightState.OUTCOME_RUNNING:
+		return false
+	var center := Vector2(_player.global_position.x, _player.global_position.z)
+	if not realm.activate(_forms.arsenal.active, center):
+		return false
+	_sync_realm_visual()
+	if _sfx != null:
+		_sfx.play(&"realm_open", 0.03, -3.0)
+	if _player.camera_rig != null:
+		_player.camera_rig.add_shake(0.16)
+	return true
+
+
+func press_clash_input() -> StringName:
+	var res: StringName = realm.press_clash()
+	if res == RealmState.CLASH_WON or res == RealmState.CLASH_LOST:
+		_finish_clash(res == RealmState.CLASH_WON)
+	return res
+
+
+func _finish_clash(won: bool) -> void:
+	if _matron != null:
+		_matron.apply_clash_result(won)
+	if _sfx != null:
+		_sfx.play(&"parry" if won else &"impact", 0.02, -2.0)
+	if _player != null and _player.camera_rig != null:
+		_player.camera_rig.add_shake(0.26 if won else 0.14)
+
+
+func _step_realm_and_clash(delta: float) -> void:
+	if realm.is_clash_in_progress():
+		if Input.is_action_just_pressed(InputActions.REALM):
+			press_clash_input()
+		if realm.is_clash_in_progress():
+			var timed_out: StringName = realm.tick_clash(CombatFeel.unscaled_dt(delta))
+			if timed_out == RealmState.CLASH_LOST:
+				_finish_clash(false)
+	elif Input.is_action_just_pressed(InputActions.REALM):
+		try_activate_realm()
+
+	var ember_ticks: int = realm.tick(delta)
+	if ember_ticks > 0 and _forms != null and _player != null:
+		var tick_dmg: float = Tuning.REALM_EMBER_DPS * Tuning.REALM_EMBER_TICK
+		var prev_phase: StringName = _matron.brain.phase if _matron != null else &""
+		for _t: int in range(ember_ticks):
+			_forms.apply_realm_ember_tick(realm.center_xz, Tuning.REALM_RADIUS, tick_dmg, _player.sim_time)
+			if _matron != null and _matron.brain.phase != prev_phase and _matron.brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
+				break
+	_sync_realm_visual()
+
+
+func _build_realm_visual() -> void:
+	_realm_visual = Node3D.new()
+	_realm_visual.name = "RealmDome"
+	_realm_visual.visible = false
+	add_child(_realm_visual)
+
+	var wall := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = Tuning.REALM_RADIUS
+	cyl.bottom_radius = Tuning.REALM_RADIUS
+	cyl.height = 5.2
+	cyl.radial_segments = 32
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	wall.mesh = cyl
+	wall.position = Vector3(0.0, 2.6, 0.0)
+	_realm_wall_mat = StandardMaterial3D.new()
+	_realm_wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_realm_wall_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_realm_wall_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_realm_wall_mat.emission_enabled = true
+	_realm_wall_mat.emission_energy_multiplier = 1.4
+	wall.material_override = _realm_wall_mat
+	wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_realm_visual.add_child(wall)
+
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = Tuning.REALM_RADIUS - 0.28
+	torus.outer_radius = Tuning.REALM_RADIUS + 0.12
+	torus.rings = 40
+	torus.ring_segments = 8
+	ring.mesh = torus
+	ring.position = Vector3(0.0, 0.18, 0.0)
+	_realm_ring_mat = StandardMaterial3D.new()
+	_realm_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_realm_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_realm_ring_mat.emission_enabled = true
+	_realm_ring_mat.emission_energy_multiplier = 2.4
+	ring.material_override = _realm_ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_realm_visual.add_child(ring)
+
+
+func _sync_realm_visual() -> void:
+	if _realm_visual == null:
+		return
+	var active: bool = realm.is_active()
+	_realm_visual.visible = active
+	if not active:
+		return
+	var gy: float = YugureField.height_at(realm.center_xz.x, realm.center_xz.y)
+	_realm_visual.global_position = Vector3(realm.center_xz.x, gy, realm.center_xz.y)
+	var fade: float = clampf(realm.active_left / 1.0, 0.2, 1.0)
+	var col: Color = Color(0.96, 0.44, 0.16, 1.0) if realm.active_style == Arsenal.STYLE_EMBER else Color(0.55, 0.80, 1.0, 1.0)
+	if _realm_wall_mat != null:
+		_realm_wall_mat.albedo_color = Color(col.r, col.g, col.b, 0.12 * fade)
+		_realm_wall_mat.emission = col
+	if _realm_ring_mat != null:
+		_realm_ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.85 * fade)
+		_realm_ring_mat.emission = col
 
 
 func _on_retry_requested() -> void:
@@ -301,6 +465,11 @@ func _on_sandbox_action_requested(action: StringName) -> void:
 				_sync_hud(0.0)
 				if _controls_menu != null:
 					_controls_menu.set_sandbox_status("Matron awakened.")
+		ControlsMenu.SANDBOX_ACTION_FILL_REALM:
+			realm.fill()
+			_sync_hud(0.0)
+			if _controls_menu != null:
+				_controls_menu.set_sandbox_status("Realm meter filled (100%).")
 		ControlsMenu.SANDBOX_ACTION_SPAWN_HUSK:
 			if _enemy_spawner != null and _player != null:
 				_enemy_spawner.spawn_husk_at(_sandbox_spawn_point(_SANDBOX_HUSK_DIST), true, false)
@@ -377,5 +546,15 @@ func _sync_hud(delta: float) -> void:
 		"boss_phase": _matron.brain.phase if _matron != null else MatronBrain.PHASE_ASLEEP,
 		"boss_masks": _matron.brain.masks if _matron != null else [],
 		"boss_hearth_hp": _matron.brain.hearth_hp if _matron != null else 0.0,
+		"boss_empty_house_hp": _matron.brain.empty_house_hp if _matron != null else 0.0,
+		"boss_clash_won": _matron.brain.clash_won if _matron != null else false,
 		"boss_lit_lanterns": _matron.brain.lit_lanterns if _matron != null else 0,
+		"realm_meter": realm.meter,
+		"realm_active_style": realm.active_style,
+		"realm_active_left": realm.active_left,
+		"clash_state": realm.clash_state,
+		"clash_timer": realm.clash_timer,
+		"clash_cursor": realm.clash_cursor,
+		"clash_feedback_left": realm.clash_feedback_left,
+		"clash_last_result": realm.clash_last_result,
 	}, delta)

@@ -3,7 +3,7 @@ extends CanvasLayer
 
 signal retry_requested()
 
-const WIN_TITLE: String = "Dawn breaks - to be continued (Phase 3)"
+const WIN_TITLE: String = "Dawn breaks - Yūgure rests"
 const LOSE_TITLE: String = "The light went out"
 
 # Shared night-indigo / shrine-amber / moonlight palette matching ControlsMenu.
@@ -21,6 +21,9 @@ const _REFUSE_COLOR := Color(0.95, 0.32, 0.26, 1.0)
 const _EMBER_COLOR := Color(0.96, 0.45, 0.16, 1.0)
 const _MOON_COLOR := Color(0.58, 0.78, 1.0, 1.0)
 const _BOSS_MASK_COLOR := Color(0.78, 0.22, 0.28, 1.0)
+const _EMPTY_HOUSE_COLOR := Color(0.83, 0.74, 0.35, 1.0)
+const _REALM_READY_COLOR := Color(1.0, 0.86, 0.42, 1.0)
+const _REALM_CHARGE_COLOR := Color(0.45, 0.56, 0.84, 1.0)
 const _SPIRIT_FLASH_DURATION: float = 0.38
 const _EMBER_FORM_NAMES: Array[String] = ["Slash", "Orb", "Dash"]
 const _MOON_FORM_NAMES: Array[String] = ["Cut", "Guard", "Blink"]
@@ -90,6 +93,40 @@ class CrosshairView:
 		draw_line(c + Vector2(0.0, gap), c + Vector2(0.0, gap + arm), col, 1.4, true)
 
 
+class ClashBarView:
+	extends Control
+
+	var cursor: float = 0.0
+	var sweet_min: float = Tuning.CLASH_SWEET_MIN
+	var sweet_max: float = Tuning.CLASH_SWEET_MAX
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(360, 26)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_cursor(val: float) -> void:
+		var clamped: float = clampf(val, 0.0, 1.0)
+		if absf(cursor - clamped) < 0.001:
+			return
+		cursor = clamped
+		queue_redraw()
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w <= 2.0 or h <= 2.0:
+			return
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.07, 0.09, 0.16, 0.96), true)
+		var sx: float = w * sweet_min
+		var sw: float = maxf(4.0, w * (sweet_max - sweet_min))
+		draw_rect(Rect2(sx, 2.0, sw, h - 4.0), Color(0.95, 0.74, 0.26, 0.85), true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.32, 0.40, 0.58, 0.95), false, 1.5)
+		var mid_x: float = sx + sw * 0.5
+		draw_line(Vector2(mid_x, 2.0), Vector2(mid_x, h - 2.0), Color(1.0, 0.96, 0.80, 0.65), 1.2)
+		var nx: float = clampf(cursor, 0.0, 1.0) * w
+		draw_rect(Rect2(nx - 3.0, -2.0, 6.0, h + 4.0), Color(0.98, 0.97, 0.94, 1.0), true)
+
+
 var _hud_root: Control
 var _clock_label: Label
 var _phase_label: Label
@@ -117,6 +154,17 @@ var _moon_pill: PanelContainer
 var _moon_pill_label: Label
 var _switch_key_label: Label
 var _form_rings: Array[CooldownRing] = []
+var _realm_bar_fill: ColorRect
+var _realm_label: Label
+var _realm_key_label: Label
+var _realm_key_short: String = "X"
+
+var _clash_panel: PanelContainer
+var _clash_title: Label
+var _clash_sub: Label
+var _clash_bar_view: ClashBarView
+var _clash_prompt_track: PanelContainer
+var _clash_prompt_fill: ColorRect
 
 var _end_overlay: Control
 var _end_panel: PanelContainer
@@ -147,6 +195,9 @@ func update_bindings(bindings: Dictionary) -> void:
 		_flare_key_label.text = _short_key(BindingsStore.action_label(bindings, InputActions.FLARE))
 	if _switch_key_label != null:
 		_switch_key_label.text = "Switch [%s]" % _short_key(BindingsStore.action_label(bindings, InputActions.SWITCH_STYLE))
+	_realm_key_short = _short_key(BindingsStore.action_label(bindings, InputActions.REALM))
+	if _realm_key_label != null:
+		_realm_key_label.text = "[%s]" % _realm_key_short
 	var form_actions: Array[StringName] = [InputActions.FORM1, InputActions.FORM2, InputActions.FORM3]
 	for i: int in range(mini(_form_rings.size(), form_actions.size())):
 		var next_key: String = _short_key(BindingsStore.action_label(bindings, form_actions[i]))
@@ -172,6 +223,26 @@ func is_spirit_flashing() -> bool:
 
 func get_flare_key_text() -> String:
 	return _flare_key_label.text if _flare_key_label != null else ""
+
+
+func get_realm_key_text() -> String:
+	return _realm_key_short
+
+
+func get_realm_label_text() -> String:
+	return _realm_label.text if _realm_label != null else ""
+
+
+func is_clash_overlay_visible() -> bool:
+	return _clash_panel != null and _clash_panel.is_visible_in_tree()
+
+
+func get_clash_title_text() -> String:
+	return _clash_title.text if _clash_title != null else ""
+
+
+func get_boss_phase_text() -> String:
+	return _boss_phase_label.text if _boss_phase_label != null else ""
 
 
 func is_end_screen_visible() -> bool:
@@ -206,6 +277,8 @@ func show_outcome(outcome: StringName, survived_seconds: float, broken_masks: in
 		Tuning.MATRON_MASKS,
 	]
 	_end_overlay.visible = true
+	if _clash_panel != null:
+		_clash_panel.visible = false
 	if _hud_root != null:
 		_hud_root.visible = false
 	if _end_tween != null and _end_tween.is_running():
@@ -224,6 +297,8 @@ func hide_outcome() -> void:
 	_apply_spirit_flash_visual()
 	if _end_overlay != null:
 		_end_overlay.visible = false
+	if _clash_panel != null:
+		_clash_panel.visible = false
 	if _hud_root != null:
 		_hud_root.visible = true
 
@@ -285,6 +360,29 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 		var next_cd: String = "%.1f" % left if left > 0.05 else ""
 		_form_rings[i].set_ring(accent, names[i], next_ratio, next_cd)
 
+	var realm_meter: float = clampf(float(state.get("realm_meter", 0.0)), 0.0, Tuning.REALM_METER_MAX)
+	var realm_active: StringName = state.get("realm_active_style", &"") as StringName
+	var realm_left: float = maxf(0.0, float(state.get("realm_active_left", 0.0)))
+	if _realm_bar_fill != null and _realm_label != null:
+		if realm_active != &"" and realm_left > 0.0:
+			var is_ember_r: bool = (realm_active == Arsenal.STYLE_EMBER)
+			_realm_bar_fill.anchor_right = clampf(realm_left / Tuning.REALM_DURATION, 0.0, 1.0)
+			_realm_bar_fill.color = _EMBER_COLOR if is_ember_r else _MOON_COLOR
+			_realm_label.text = "%s Realm · %.1fs" % ["Ember" if is_ember_r else "Moon", realm_left]
+			_realm_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
+		elif realm_meter >= Tuning.REALM_METER_MAX:
+			_realm_bar_fill.anchor_right = 1.0
+			_realm_bar_fill.color = _REALM_READY_COLOR
+			_realm_label.text = "Realm READY"
+			_realm_label.add_theme_color_override("font_color", _AMBER)
+		else:
+			_realm_bar_fill.anchor_right = clampf(realm_meter / Tuning.REALM_METER_MAX, 0.0, 1.0)
+			_realm_bar_fill.color = _REALM_CHARGE_COLOR
+			_realm_label.text = "Realm %d%%" % int(floorf(realm_meter))
+			_realm_label.add_theme_color_override("font_color", _TEXT_MUTED)
+
+	_update_clash_overlay(state)
+
 	var sandbox_active: bool = bool(state.get("sandbox_active", false))
 	if sandbox_active != _last_sandbox_active:
 		_last_sandbox_active = sandbox_active
@@ -316,23 +414,31 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 	var show_boss: bool = boss_awake and boss_phase != MatronBrain.PHASE_DEFEATED and boss_phase != MatronBrain.PHASE_ASLEEP
 	_boss_panel.visible = show_boss
 	if show_boss:
+		var is_hearth: bool = (boss_phase == MatronBrain.PHASE_HEARTH)
+		var is_empty_house: bool = (boss_phase == MatronBrain.PHASE_EMPTY_HOUSE)
 		var masks: Array = state.get("boss_masks", []) as Array
 		var mask_hp_sum: float = 0.0
 		var broken: int = 0
 		for i: int in range(_mask_pips.size()):
 			var m_hp: float = float(masks[i]) if i < masks.size() else 0.0
 			mask_hp_sum += maxf(0.0, m_hp)
-			var intact: bool = m_hp > 0.0
-			if not intact:
+			var intact: bool = m_hp > 0.0 and not is_empty_house
+			if m_hp <= 0.0:
 				broken += 1
 			var pip_border: Color = _mask_pip_border(i)
 			var m_st: StyleBoxFlat = _mask_pips[i].get_theme_stylebox("panel") as StyleBoxFlat
 			m_st.bg_color = Color(0.92, 0.90, 0.86, 1.0) if intact else Color(0.09, 0.11, 0.17, 0.9)
 			m_st.border_color = pip_border if intact else _SURFACE_BORDER
 			m_st.set_border_width_all(2 if intact else 1)
-		var is_hearth: bool = (boss_phase == MatronBrain.PHASE_HEARTH)
 		_lantern_row.visible = is_hearth
-		if is_hearth:
+		if is_empty_house:
+			var eh_hp: float = clampf(float(state.get("boss_empty_house_hp", Tuning.MATRON_EMPTY_HOUSE_HP)), 0.0, Tuning.MATRON_EMPTY_HOUSE_HP)
+			_disp_boss = lerpf(_disp_boss, eh_hp / Tuning.MATRON_EMPTY_HOUSE_HP, smooth)
+			_boss_bar_fill.color = _EMPTY_HOUSE_COLOR
+			var won_clash: bool = bool(state.get("boss_clash_won", false))
+			_boss_phase_label.text = "Empty House · clash +25% dmg" if won_clash else "Empty House · form copy"
+			_boss_hp_text.text = "%d / %d" % [int(ceilf(eh_hp)), int(roundf(Tuning.MATRON_EMPTY_HOUSE_HP))]
+		elif is_hearth:
 			var hearth_hp: float = clampf(float(state.get("boss_hearth_hp", 0.0)), 0.0, Tuning.MATRON_HEARTH_HP)
 			_disp_boss = lerpf(_disp_boss, hearth_hp / Tuning.MATRON_HEARTH_HP, smooth)
 			_boss_bar_fill.color = _EMBER_COLOR
@@ -351,6 +457,47 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 			_boss_phase_label.text = "Masks · break %d more to open ribs" % maxi(0, Tuning.MATRON_OPEN_AT - broken)
 			_boss_hp_text.text = "%d / %d" % [int(ceilf(mask_hp_sum)), int(roundf(max_mask_pool))]
 		_boss_bar_fill.anchor_right = clampf(_disp_boss, 0.0, 1.0)
+
+
+func _update_clash_overlay(state: Dictionary) -> void:
+	if _clash_panel == null:
+		return
+	var c_state: StringName = state.get("clash_state", RealmState.CLASH_IDLE) as StringName
+	var c_timer: float = maxf(0.0, float(state.get("clash_timer", 0.0)))
+	var c_cursor: float = float(state.get("clash_cursor", 0.0))
+	var c_fb_left: float = maxf(0.0, float(state.get("clash_feedback_left", 0.0)))
+	var c_last: StringName = state.get("clash_last_result", &"") as StringName
+
+	if c_state == RealmState.CLASH_PROMPT:
+		_clash_panel.visible = true
+		_clash_title.text = "Press [%s] to Clash!" % _realm_key_short
+		_clash_title.add_theme_color_override("font_color", _REALM_READY_COLOR)
+		_clash_sub.text = "Empty House opening · %.1fs" % c_timer
+		_clash_prompt_track.visible = true
+		_clash_prompt_fill.anchor_right = clampf(c_timer / Tuning.CLASH_PROMPT_TIME, 0.0, 1.0)
+		_clash_bar_view.visible = false
+	elif c_state == RealmState.CLASH_BAR:
+		_clash_panel.visible = true
+		_clash_title.text = "REALM CLASH · Press [%s] in gold!" % _realm_key_short
+		_clash_title.add_theme_color_override("font_color", _REALM_READY_COLOR)
+		_clash_sub.text = "Win: 4s stun + 25% Phase 3 damage · %.1fs" % c_timer
+		_clash_prompt_track.visible = false
+		_clash_bar_view.visible = true
+		_clash_bar_view.set_cursor(c_cursor)
+	elif c_fb_left > 0.0 and c_last != &"":
+		_clash_panel.visible = true
+		_clash_prompt_track.visible = false
+		_clash_bar_view.visible = false
+		if c_last == RealmState.CLASH_WON:
+			_clash_title.text = "CLASH WON"
+			_clash_title.add_theme_color_override("font_color", _REALM_READY_COLOR)
+			_clash_sub.text = "Matron stunned 4.0s · +25% Phase 3 damage"
+		else:
+			_clash_title.text = "EMPTY HOUSE OPENED"
+			_clash_title.add_theme_color_override("font_color", _EMPTY_HOUSE_COLOR)
+			_clash_sub.text = "Watch the sliding doors and copied Forms"
+	else:
+		_clash_panel.visible = false
 
 
 func _apply_spirit_flash_visual() -> void:
@@ -662,7 +809,7 @@ func _build_ui() -> void:
 	br_panel.anchor_bottom = 1.0
 	br_panel.offset_left = -284.0
 	br_panel.offset_right = -24.0
-	br_panel.offset_top = -156.0
+	br_panel.offset_top = -196.0
 	br_panel.offset_bottom = -22.0
 	br_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	br_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -724,6 +871,73 @@ func _build_ui() -> void:
 		var ring := CooldownRing.new()
 		ring_row.add_child(ring)
 		_form_rings.append(ring)
+
+	var realm_head := HBoxContainer.new()
+	br_col.add_child(realm_head)
+	_realm_label = Label.new()
+	_realm_label.text = "Realm 0%"
+	_realm_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_realm_label.add_theme_font_size_override("font_size", 11)
+	_realm_label.add_theme_color_override("font_color", _TEXT_MUTED)
+	realm_head.add_child(_realm_label)
+	_realm_key_label = Label.new()
+	_realm_key_label.text = "[X]"
+	_realm_key_label.add_theme_font_size_override("font_size", 11)
+	_realm_key_label.add_theme_color_override("font_color", _AMBER)
+	realm_head.add_child(_realm_key_label)
+
+	var realm_bar: Dictionary = _make_bar_track(8.0, _REALM_CHARGE_COLOR)
+	var r_track: PanelContainer = realm_bar["track"] as PanelContainer
+	r_track.custom_minimum_size = Vector2(220, 8.0)
+	_realm_bar_fill = realm_bar["fill"] as ColorRect
+	_realm_bar_fill.anchor_right = 0.0
+	br_col.add_child(r_track)
+
+	# Center-lower Realm Clash prompt & moving timing-bar overlay
+	_clash_panel = PanelContainer.new()
+	_clash_panel.visible = false
+	_clash_panel.anchor_left = 0.5
+	_clash_panel.anchor_right = 0.5
+	_clash_panel.anchor_top = 0.68
+	_clash_panel.offset_left = -210.0
+	_clash_panel.offset_right = 210.0
+	_clash_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cl_style: StyleBoxFlat = _make_box(Color(0.05, 0.07, 0.13, 0.94), _AMBER, 2, 12)
+	cl_style.content_margin_left = 20
+	cl_style.content_margin_right = 20
+	cl_style.content_margin_top = 12
+	cl_style.content_margin_bottom = 14
+	_clash_panel.add_theme_stylebox_override("panel", cl_style)
+	_hud_root.add_child(_clash_panel)
+
+	var cl_col := VBoxContainer.new()
+	cl_col.add_theme_constant_override("separation", 8)
+	cl_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	cl_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clash_panel.add_child(cl_col)
+
+	_clash_title = Label.new()
+	_clash_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_clash_title.add_theme_font_size_override("font_size", 17)
+	_clash_title.add_theme_color_override("font_color", _REALM_READY_COLOR)
+	cl_col.add_child(_clash_title)
+
+	_clash_bar_view = ClashBarView.new()
+	_clash_bar_view.visible = false
+	cl_col.add_child(_clash_bar_view)
+
+	var cp_bar: Dictionary = _make_bar_track(8.0, _REALM_READY_COLOR)
+	_clash_prompt_track = cp_bar["track"] as PanelContainer
+	_clash_prompt_track.custom_minimum_size = Vector2(360, 8.0)
+	_clash_prompt_track.visible = false
+	_clash_prompt_fill = cp_bar["fill"] as ColorRect
+	cl_col.add_child(_clash_prompt_track)
+
+	_clash_sub = Label.new()
+	_clash_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_clash_sub.add_theme_font_size_override("font_size", 12)
+	_clash_sub.add_theme_color_override("font_color", _TEXT_MUTED)
+	cl_col.add_child(_clash_sub)
 
 	# Win / lose overlay
 	_end_overlay = Control.new()

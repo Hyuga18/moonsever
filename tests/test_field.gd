@@ -76,6 +76,8 @@ func test_breakables_shatter_into_dynamic_debris_and_despawn_after_8s() -> void:
 	breakables.add_prop(BreakablesScript.KIND_FENCE, Vector3(0.0, 0.0, 0.0), 0.0)
 	breakables.add_prop(BreakablesScript.KIND_STONE_LANTERN, Vector3(10.0, 0.0, 0.0), 0.0)
 	breakables.add_prop(BreakablesScript.KIND_PAPER_DOOR, Vector3(20.0, 0.0, 0.0), 0.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
 	assert_eq(breakables.active_prop_count(), 3)
 	assert_eq(breakables.active_debris_count(), 0)
 
@@ -83,17 +85,18 @@ func test_breakables_shatter_into_dynamic_debris_and_despawn_after_8s() -> void:
 	assert_eq(breakables.hit_at(Vector3(50.0, 0.5, 50.0), 2.0, 8.0), 0)
 	assert_eq(breakables.active_prop_count(), 3)
 
-	# Hit fence only; same-tick raycast confirms static LAYER_WORLD collider is detached immediately
-	var broken: int = breakables.hit_at(Vector3(0.0, 0.5, 1.0), 2.0, 8.0)
-	assert_eq(broken, 1)
-	assert_eq(breakables.active_prop_count(), 2)
-	assert_gt(breakables.active_debris_count(), 0)
+	# Confirm fence static collider exists before hitting, then detaches on the same tick
 	var space: PhysicsDirectSpaceState3D = breakables.get_world_3d().direct_space_state
 	var same_tick_ray := PhysicsRayQueryParameters3D.create(
 		Vector3(0.0, 0.5, 2.0),
 		Vector3(0.0, 0.5, -2.0),
 		Tuning.LAYER_WORLD,
 	)
+	assert_false(space.intersect_ray(same_tick_ray).is_empty(), "fence collider should exist before hit_at")
+	var broken: int = breakables.hit_at(Vector3(0.0, 0.5, 1.0), 2.0, 8.0)
+	assert_eq(broken, 1)
+	assert_eq(breakables.active_prop_count(), 2)
+	assert_gt(breakables.active_debris_count(), 0)
 	assert_true(space.intersect_ray(same_tick_ray).is_empty())
 
 	# Tick 7.5s -> debris still alive

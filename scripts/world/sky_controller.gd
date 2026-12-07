@@ -28,6 +28,33 @@ const DAWN_MOON := Color(0xfff1cfff)
 const DAWN_AMBIENT_ENERGY: float = 0.85
 const DAWN_MOON_ENERGY: float = 2.4
 
+const REALM_EMBER_TOP := Color(0x2b1008ff)
+const REALM_EMBER_HORIZON := Color(0x9c3614ff)
+const REALM_EMBER_FOG := Color(0x6e2612ff)
+const REALM_EMBER_MOON := Color(0xff9c54ff)
+
+const REALM_MOON_TOP := Color(0x050a1eff)
+const REALM_MOON_HORIZON := Color(0x1f3e6eff)
+const REALM_MOON_FOG := Color(0x183058ff)
+const REALM_MOON_MOON := Color(0xb8dcffff)
+
+const REALM_HOUSE_TOP := Color(0x15120eff)
+const REALM_HOUSE_HORIZON := Color(0x4a3a28ff)
+const REALM_HOUSE_FOG := Color(0x2b2418ff)
+const REALM_HOUSE_MOON := Color(0xd4bd5aff)
+
+var _realm_kind: StringName = &""
+var _realm_strength: float = 0.0
+
+
+func set_realm_tint(kind: StringName, strength: float) -> void:
+	_realm_kind = kind
+	_realm_strength = clampf(strength, 0.0, 1.0) if is_finite(strength) else 0.0
+
+
+func get_realm_tint_kind() -> StringName:
+	return _realm_kind if _realm_strength > 0.001 else &""
+
 
 func set_night_time(t01: float) -> void:
 	var t: float = clampf(t01, 0.0, 1.0) if is_finite(t01) else 0.0
@@ -42,10 +69,33 @@ func set_night_time(t01: float) -> void:
 	var amb_energy: float = lerpf(DUSK_AMBIENT_ENERGY, NIGHT_AMBIENT_ENERGY, alpha) if is_first_half else lerpf(NIGHT_AMBIENT_ENERGY, DAWN_AMBIENT_ENERGY, alpha)
 	var moon_energy: float = lerpf(DUSK_MOON_ENERGY, NIGHT_MOON_ENERGY, alpha) if is_first_half else lerpf(NIGHT_MOON_ENERGY, DAWN_MOON_ENERGY, alpha)
 
+	if _realm_strength > 0.001:
+		var w: float = _realm_strength
+		if _realm_kind == Arsenal.STYLE_EMBER:
+			sky_top = sky_top.lerp(REALM_EMBER_TOP, w)
+			sky_horizon = sky_horizon.lerp(REALM_EMBER_HORIZON, w)
+			fog_col = fog_col.lerp(REALM_EMBER_FOG, w)
+			moon_col = moon_col.lerp(REALM_EMBER_MOON, w)
+		elif _realm_kind == Arsenal.STYLE_MOON:
+			sky_top = sky_top.lerp(REALM_MOON_TOP, w)
+			sky_horizon = sky_horizon.lerp(REALM_MOON_HORIZON, w)
+			fog_col = fog_col.lerp(REALM_MOON_FOG, w)
+			moon_col = moon_col.lerp(REALM_MOON_MOON, w)
+		elif _realm_kind == &"empty_house":
+			sky_top = sky_top.lerp(REALM_HOUSE_TOP, w)
+			sky_horizon = sky_horizon.lerp(REALM_HOUSE_HORIZON, w)
+			fog_col = fog_col.lerp(REALM_HOUSE_FOG, w)
+			moon_col = moon_col.lerp(REALM_HOUSE_MOON, w)
+			amb_energy = lerpf(amb_energy, 0.36, w)
+
 	if world_environment != null and world_environment.environment != null:
 		var env: Environment = world_environment.environment
 		env.ambient_light_energy = amb_energy
 		env.fog_light_color = fog_col
+		if env.volumetric_fog_enabled:
+			env.volumetric_fog_albedo = fog_col.lightened(0.28)
+			env.volumetric_fog_emission = fog_col
+			env.volumetric_fog_emission_energy = lerpf(0.14, 0.28, _realm_strength)
 		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
 			var sky_mat: ProceduralSkyMaterial = env.sky.sky_material as ProceduralSkyMaterial
 			sky_mat.sky_top_color = sky_top
