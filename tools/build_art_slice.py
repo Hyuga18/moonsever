@@ -21,7 +21,7 @@ OUT_DIR = os.path.join(REPO_ROOT, "assets", "models")
 
 BUDGETS = {
     "toya.glb": 2500,
-    "tsukikage.glb": 450,
+    "tsukikage.glb": 600,
     "shrine_lantern.glb": 300,
     "husk.glb": 1200,
     "wailer.glb": 1200,
@@ -56,8 +56,11 @@ def make_mat(name: str, hex_col: str, roughness: float = 0.82, metallic: float =
     if mat is not None:
         return mat
     mat = bpy.data.materials.new(name=name)
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bpy.app.version < (5, 0, 0):
+        mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF") if mat.node_tree is not None else None
+    if bsdf is None:
+        return mat
     bsdf.inputs["Base Color"].default_value = hex_rgba(hex_col)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
@@ -417,92 +420,13 @@ def build_toya():
 
 
 def build_tsukikage():
-    """Curved katana along +Y (Godot -Z), clean rectangular steel collar (NO disc guard)."""
-    clear_scene()
-    m_spine = make_mat("Blade_Spine", "#2C323B", 0.34, metallic=0.72)
-    m_edge = make_mat("Blade_Edge", "#A8E4FF", 0.18, metallic=0.25, emit_hex="#EAF9FF", emit_strength=1.45)
-    m_collar = make_mat("Blade_Collar", "#949DAE", 0.30, metallic=0.78)
-    m_guard = make_mat("Blade_Guard", "#6C7484", 0.35, metallic=0.75)
-    m_wrap = make_mat("Blade_Wrap", "#2D3559", 0.80)
-    m_hilt = make_mat("Blade_HiltBase", "#1B1F2A", 0.85)
-    m_charm = make_mat("Blade_Charm", "#B4BCC8", 0.32, metallic=0.65)
-
-    # Hilt extends backward along -Y (Godot +Z): y from -0.27 to 0.0
-    make_box("HiltCore", (0.024, 0.25, 0.036), (0.0, -0.14, 0.0), mat=m_hilt, bevel=0.004)
-    for i in range(6):
-        hy = -0.045 - i * 0.038
-        make_box(f"Wrap_{i}", (0.029, 0.022, 0.041), (0.0, hy, 0.0), (14.0 if i % 2 == 0 else -14.0, 0.0, 0.0), mat=m_wrap)
-    make_box("Pommel", (0.030, 0.036, 0.044), (0.0, -0.275, 0.0), mat=m_guard, bevel=0.006)
-    # Small dangling crescent charm beneath pommel
-    make_box("CharmRing", (0.010, 0.018, 0.024), (0.0, -0.298, -0.024), (25.0, 0.0, 0.0), mat=m_charm)
-    make_box("CharmHornA", (0.008, 0.030, 0.014), (0.0, -0.312, -0.046), (40.0, 0.0, 0.0), mat=m_charm)
-    make_box("CharmHornB", (0.008, 0.030, 0.014), (0.0, -0.300, -0.056), (-35.0, 0.0, 0.0), mat=m_charm)
-
-    # Clean rectangular faceted blade collar (habaki) - NO round disc guard!
-    make_box("HabakiCollar", (0.034, 0.072, 0.056), (0.0, 0.032, 0.0), mat=m_collar, taper_top=(0.86, 0.94), bevel=0.004)
-    # Slim angular forward-facing crescent cheek accent integrated cleanly into collar
-    for sz in (-1.0, 1.0):
-        make_box(f"CrescentAccent_{sz}", (0.022, 0.058, 0.020), (0.0, 0.015, sz * 0.042), (sz * -24.0, 0.0, 0.0), mat=m_guard)
-
-    # Gently curved single-edged katana blade: y from 0.055 to 0.90 (midpoint ~0.42 -> Godot z = -0.42)
-    segs = 10
-    spine_bm = bmesh.new()
-    edge_bm = bmesh.new()
-    s_rings = []
-    e_rings = []
-    for i in range(segs + 1):
-        u = i / segs
-        y = 0.055 + u * 0.845
-        curve_z = (u * u) * 0.058  # upward sori curve
-        width_z = 0.046 * (1.0 - 0.36 * u)
-        half_x = 0.011 * (1.0 - 0.45 * u)
-        if i == segs:
-            # Crisp kissaki tip
-            tip = Vector((0.0, y + 0.035, curve_z + width_z * 0.42))
-            s_rings.append([spine_bm.verts.new(tip)] * 4)
-            e_rings.append([edge_bm.verts.new(tip)] * 3)
-        else:
-            z_top = curve_z + width_z * 0.55
-            z_mid = curve_z + width_z * 0.02
-            z_bot = curve_z - width_z * 0.48
-            s_rings.append([
-                spine_bm.verts.new(Vector((-half_x * 0.85, y, z_top))),
-                spine_bm.verts.new(Vector((half_x * 0.85, y, z_top))),
-                spine_bm.verts.new(Vector((half_x, y, z_mid))),
-                spine_bm.verts.new(Vector((-half_x, y, z_mid))),
-            ])
-            e_rings.append([
-                edge_bm.verts.new(Vector((-half_x, y, z_mid))),
-                edge_bm.verts.new(Vector((half_x, y, z_mid))),
-                edge_bm.verts.new(Vector((0.0, y, z_bot))),
-            ])
-    for i in range(segs):
-        a, b = s_rings[i], s_rings[i + 1]
-        if i == segs - 1:
-            t = b[0]
-            for j in range(4):
-                jn = (j + 1) % 4
-                spine_bm.faces.new((a[j], a[jn], t))
-        else:
-            for j in range(4):
-                jn = (j + 1) % 4
-                spine_bm.faces.new((a[j], a[jn], b[jn], b[j]))
-        ea, eb = e_rings[i], e_rings[i + 1]
-        if i == segs - 1:
-            et = eb[0]
-            for j in range(3):
-                jn = (j + 1) % 3
-                edge_bm.faces.new((ea[j], ea[jn], et))
-        else:
-            for j in range(3):
-                jn = (j + 1) % 3
-                edge_bm.faces.new((ea[j], ea[jn], eb[jn], eb[j]))
-    spine_bm.faces.new(list(reversed(s_rings[0])))
-    edge_bm.faces.new(list(reversed(e_rings[0])))
-    link_bm("BladeSpine", spine_bm, m_spine, smooth=False)
-    link_bm("BladeEdge", edge_bm, m_edge, smooth=False)
-
-    export_glb("tsukikage.glb")
+    """Delegate to the canonical MS-30 open-crescent Tsukikage builder."""
+    import sys
+    sys.dont_write_bytecode = True
+    if SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, SCRIPT_DIR)
+    import build_ms30_assets
+    build_ms30_assets.build_tsukikage(OUT_DIR)
 
 
 def build_shrine_lantern():

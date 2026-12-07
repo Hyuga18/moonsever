@@ -189,6 +189,7 @@ func test_hud_sandbox_badge_and_frozen_clock_label() -> void:
 
 func test_main_sandbox_end_to_end_actions_and_reset_persistence() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 

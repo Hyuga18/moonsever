@@ -1,8 +1,10 @@
 # Moonsever: Last Light - Early Art Bible (v0.1 Art Slice)
 
-Compact reference derived from the approved sheets in `concept/` (`toya-turnaround.png`, `tsukikage-blade.png`, `key-art-blight-moon.png`, `realm-empty-house.png`). Covers the stylized crisp anime low-to-mid poly slice (`MS-31` / `MS-32`).
+Compact reference derived from the approved sheets in `concept/` (`toya-turnaround.png`, `tsukikage-blade.png`, `matron-design-sheet.png`, `key-art-blight-moon.png`, `realm-empty-house.png`). Covers the stylized crisp anime low-to-mid poly slice (`MS-31` / `MS-32`).
 
-> Deferred `MS-30` concept updates: regenerated Gemini sheets for `tsukikage-blade.png`, `matron-design-sheet.png`, and `realm-empty-house.png` remain queued for Meinard. `tsukikage.glb` already removes the round disc guard artifact.
+- **Concept sheets (`MS-30`, approved 2026-12-07):** `tsukikage-blade.png` (open C-shaped silver crescent guard + pommel charm, disc guard removed from spine view), `matron-design-sheet.png` (Front + Side + Back turnaround, extra-long double-kinked crooked arms, clean anime cel-shading), and `realm-empty-house.png` (wide open tatami floor, table pushed to right wall, heightened surrealism). Previous 2026-12-04 originals archived as `*-v1.png`.
+- **Single style lock:** Clean crisp anime cel-shading with dark ink outlines across both hero and Blights/bosses; convey horror on the Matron, Blights, and Empty House via twisted silhouettes, cracked masks, nails, and black-ink drips rather than heavy cross-hatching.
+- **3D modeling notes:** Keep Empty House doorway mask cyan eyes mostly hollow/dim in-engine so `#8CF5FF` telegraphs remain unmistakable under ACES bloom; mirror all 3 Matron unlit paper lanterns across Front/Side/Back and add a subtle rear ember glow peek inside her back ribcage.
 
 ## 1. Color Palette
 
@@ -38,12 +40,15 @@ Compact reference derived from the approved sheets in `concept/` (`toya-turnarou
 
 ## 3. Polygon Budgets & Export Conventions
 
-All `.glb` files are built offline via headless Blender 5.3.0 (`tools/build_art_slice.py`, `--background --factory-startup`). No Blender MCP is used.
+All `.glb` files are built offline via headless Blender 5.3.0 (`--background --factory-startup --python-exit-code 1`). No Blender MCP is used:
+- `tools/build_art_slice.py`: base hero, early Blights, and Yūgure village props (delegates `tsukikage.glb` to `tools/build_ms30_assets.py` so the blade has one canonical builder).
+- `tools/build_ms30_assets.py`: canonical `tsukikage.glb` plus modular Hundred-Mask Matron and Empty House Realm assets (supports `--out-dir` and `--only`).
+- `tools/render_previews.py`: offline Cycles CPU `2×2` turntable contact-sheet preview generator (supports `--composite-matron`).
 
 | Asset (`assets/models/`) | Target Budget | Forward Axis | Ground Pivot | Key Notes |
 | --- | --- | --- | --- | --- |
 | `toya.glb` | <= 2,500 tris | `-Z` | `y = 0.0` | ~1.80 m tall; scabbard + lantern on left (`-X`), pauldron + hair streak on right (`+X`) |
-| `tsukikage.glb` | <= 450 tris | `-Z` | guard origin | Clean faceted steel collar, **no disc guard**; blade midpoint at `z = -0.42` |
+| `tsukikage.glb` | <= 600 tris | `-Z` | guard origin | Open C-shaped silver crescent guard + faceted collar (**no disc guard**) + hanging crescent pommel charm; blade spans `z = -0.06..-0.95` (glint mounted at `z = -0.42`) |
 | `shrine_lantern.glb` | <= 300 tris | `-Z` | center top-offset | Rectangular iron-frame lantern with warm amber core |
 | `husk.glb` | <= 1,200 tris | `-Z` | `y = 0.0` | Hunched, 4-clawed arms, ember chest crack, horned Oni head + left shoulder mask |
 | `wailer.glb` | <= 1,200 tris | `-Z` | `y = 0.0` | Hovering hooded shroud, tapered tail, split crying mask with cyan tear |
@@ -51,8 +56,19 @@ All `.glb` files are built offline via headless Blender 5.3.0 (`tools/build_art_
 | `prop_fence.glb` | <= 400 tris | `-Z` | `y = 0.0` | Fits `2.50 x 1.15 x 0.30 m` breakable collider |
 | `prop_paper_door.glb` | <= 400 tris | `-Z` | `y = 0.0` | Fits `1.75 x 2.40 x 0.22 m` breakable collider |
 | `prop_torii.glb` | <= 800 tris | `-Z` | `y = 0.0` | ~7.4 m span, 5.0 m clear passage; frames north and south boss-square entries |
+| `matron_body.glb` | <= 4,500 tris | `-Z` | `y = 0.0` | ~6.4 m tall modular boss body; crooked ankle-length arms, rafters, tiles, rear ember peek, 10 head masks |
+| `matron_mask_weeping.glb` | <= 450 tris | `-Z` | center origin | Phase-1 breakable mask (`~0.66 x 0.84 m`), 2 temple nails, glowing `#8CF5FF` tears |
+| `matron_mask_smiling.glb` | <= 450 tris | `-Z` | center origin | Phase-1 breakable mask (`~0.66 x 0.84 m`), serene squint, wide smile, fine `#FF7A26` cheek crack |
+| `matron_mask_child.glb` | <= 450 tris | `-Z` | center origin | Phase-1 breakable mask (`~0.68 x 0.78 m`), wide hollow eyes, O-mouth, 1 temple nail |
+| `matron_rib.glb` | <= 250 tris | `-Z` | outer hinge | Swinging curved rafter rib (6 instances enclosing the hearth) |
+| `matron_hearth.glb` | <= 450 tris | `-Z` | center origin | Square stone `irori` hearth with charred logs and glowing ember core (`~1.5 m`) |
+| `matron_lantern.glb` | <= 420 tris | `-Z` | top bail | Cutout torn paper `chochin` lantern with unmerged `EmberCore` child for Phase-2 lighting |
+| `prop_chabudai_table.glb` | <= 700 tris | `-Z` | `y = 0.0` | Empty House side dining table (`~2.8 x 0.62 x 1.5 m`), 3 `zabuton` cushions, abandoned meal |
+| `prop_shoji_wall.glb` | <= 850 tris | `-Z` | `y = 0.0` | Empty House ajar shoji wall (`~11.6 x 4.6 m`), 4 gap masks (1 dim cyan tear strip, `emit 0.65`) |
+| `prop_torn_lantern.glb` | <= 460 tris | `-Z` | top bail | Cutout torn `chochin` lantern with slack hanging cord (`EmberCore` preserved) |
+| `prop_blackened_frame.glb` | <= 280 tris | `-Z` | center origin | Empty House broken alcove frame with flat ink splatter and corner glass shards |
 
-- **Coordinate reminder:** `Player`, `Husk`, and `Wailer` use **`-Z` forward** (Blender `+Y` with `export_yup=True`). `MatronBoss` rig currently uses **`+Z` forward** (`scripts/boss/matron.gd`).
+- **Coordinate reminder:** All exported `.glb` assets use **`-Z` forward** (Blender `+Y` with `export_yup=True`). Because `MatronBoss._rig` (`scripts/boss/matron.gd`) currently faces **`+Z` forward**, mount `matron_body.glb` with `rotation.y = PI` when wiring it in-engine.
 - **Node contract:** `Player/Visual/Tsukikage` stays at its exact path so `FormRunner` attaches the golden Resonance glint cleanly at local `(0.0, 0.0, -0.42)`.
 
 ## 4. Forward+ Environment Targets

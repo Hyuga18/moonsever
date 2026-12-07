@@ -204,3 +204,55 @@ const LAST_LIGHT_EMBER_F2_BONUS_R: float = 0.8
 # World Interaction & Map Discovery (MS-24)
 const INTERACT_RADIUS: float = 4.0
 const DISCOVERY_RADIUS: float = 44.0
+
+# Remaining Blights (MS-25)
+const WARDEN_HP: float = 110.0
+const WARDEN_ARMOR: float = 60.0
+const WARDEN_SPEED: float = 2.6
+const WARDEN_CHARGE_SPEED: float = 10.5
+const WARDEN_CHARGE_DMG: float = 24.0
+const WARDEN_WINDUP: float = 0.85
+const WARDEN_CHARGE_TIME: float = 0.65
+const WARDEN_RECOVER: float = 0.90
+const WARDEN_CHARGE_CD: float = 3.6
+
+const MIMIC_HP: float = 70.0
+const MIMIC_SPEED: float = 4.6
+const MIMIC_AMBUSH_DMG: float = 22.0
+const MIMIC_LUNGE_DMG: float = 14.0
+const MIMIC_TRIGGER_DIST: float = 3.2
+
+const DROWNER_HP: float = 65.0
+const DROWNER_SPEED: float = 3.2
+const DROWNER_PULL_RANGE: float = 13.0
+const DROWNER_PULL_SPEED: float = 4.5
+const DROWNER_PULL_TIME: float = 1.4
+const DROWNER_PULL_CD: float = 3.4
+const DROWNER_STRIKE_DMG: float = 16.0
+
+const SWARM_HP: float = 16.0
+const SWARM_SPEED: float = 5.4
+const SWARM_EXPLODE_RADIUS: float = 2.6
+const SWARM_EXPLODE_DMG: float = 12.0
+const SWARM_PACK_SIZE: int = 4
+
+# Masked Elites (MS-26)
+const ELITE_MASK_HP: float = 65.0
+const ELITE_HP_MULT: float = 1.45
+const ELITE_FLAME_RADIUS: float = 3.2
+const ELITE_FLAME_DMG: float = 12.0
+const ELITE_FLAME_CD: float = 2.8
+const ELITE_SHADOWSTEP_CD: float = 4.5
+const ELITE_IRONHIDE_MULT: float = 0.65
+
+# Embers Economy & Hinomori Hub (MS-26 / MS-27)
+const EMBER_HUSK: int = 4
+const EMBER_WAILER: int = 5
+const EMBER_WARDEN: int = 10
+const EMBER_MIMIC: int = 10
+const EMBER_DROWNER: int = 8
+const EMBER_SWARM: int = 2
+const EMBER_ELITE: int = 25
+const EMBER_NEST_CLEAR: int = 20
+const EMBER_SHRINE: int = 15
+const EMBER_MATRON: int = 100

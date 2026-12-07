@@ -2,6 +2,8 @@ class_name EnemySpawner
 extends Node3D
 
 signal wailer_cast_started(pos: Vector3)
+signal enemy_killed(ember_reward: int, is_elite: bool)
+signal nest_cleared(ember_reward: int)
 
 const _HuskScene := preload("res://scenes/enemies/husk.tscn")
 const _WailerScene := preload("res://scenes/enemies/wailer.tscn")
@@ -14,11 +16,13 @@ var time_scale_fn: Callable = Callable()
 var water_speed_fn: Callable = Callable()
 var enemy_damage_mult_fn: Callable = Callable()
 var enemy_speed_mult_fn: Callable = Callable()
+var enemy_hp_mult_fn: Callable = Callable()
 
 var _nests: Array[Dictionary] = []
 var _husks: Array[HuskEnemy] = []
 var _summoned_husks: Array[HuskEnemy] = []
 var _wailers: Array[WailerEnemy] = []
+var _blights: Array[BlightActor] = []
 var _projectiles: Array[WailerProjectile] = []
 var _husk_tokens: Array[int] = []
 
@@ -28,6 +32,7 @@ func _exit_tree() -> void:
 	_husks.clear()
 	_summoned_husks.clear()
 	_wailers.clear()
+	_blights.clear()
 	_projectiles.clear()
 	_husk_tokens.clear()
 
@@ -46,6 +51,7 @@ func clear_all() -> void:
 	_husks.clear()
 	_summoned_husks.clear()
 	_wailers.clear()
+	_blights.clear()
 	_projectiles.clear()
 	_husk_tokens.clear()
 
@@ -88,9 +94,14 @@ func spawn_nest(center: Vector2) -> void:
 func spawn_husk_at(pos: Vector2, start_awake: bool = true, is_summoned: bool = false) -> HuskEnemy:
 	var husk: HuskEnemy = _HuskScene.instantiate() as HuskEnemy
 	husk.position = Vector3(pos.x, YugureField.height_at(pos.x, pos.y) + 0.05, pos.y)
+	var hp_mult: float = _enemy_hp_mult()
+	if hp_mult != 1.0:
+		var scaled: float = maxf(1.0, roundf(Tuning.HUSK_HP * hp_mult))
+		husk.stats = CombatStats.new(scaled, scaled, 0.0)
 	add_child(husk)
 	if start_awake:
 		husk.wake()
+	husk.defeated.connect(_on_husk_defeated)
 	_husks.append(husk)
 	if is_summoned:
 		_summoned_husks.append(husk)
@@ -100,11 +111,107 @@ func spawn_husk_at(pos: Vector2, start_awake: bool = true, is_summoned: bool = f
 func spawn_wailer_at(pos: Vector2, start_awake: bool = true) -> WailerEnemy:
 	var wailer: WailerEnemy = _WailerScene.instantiate() as WailerEnemy
 	wailer.position = Vector3(pos.x, YugureField.height_at(pos.x, pos.y) + 0.05, pos.y)
+	var hp_mult: float = _enemy_hp_mult()
+	if hp_mult != 1.0:
+		var scaled: float = maxf(1.0, roundf(Tuning.WAILER_HP * hp_mult))
+		wailer.stats = CombatStats.new(scaled, scaled, 0.0)
 	add_child(wailer)
 	if start_awake:
 		wailer.wake()
+	wailer.defeated.connect(_on_wailer_defeated)
 	_wailers.append(wailer)
 	return wailer
+
+
+func spawn_blight_at(
+	kind: StringName,
+	pos: Vector2,
+	elite_power: StringName = &"",
+	start_awake: bool = false,
+) -> BlightActor:
+	var actor := BlightActor.new()
+	actor.setup(kind, pos, elite_power, _enemy_hp_mult())
+	actor.bind_target(_player, _forms)
+	add_child(actor)
+	if start_awake:
+		actor.wake()
+	actor.defeated.connect(_on_blight_defeated)
+	_blights.append(actor)
+	return actor
+
+
+func spawn_v04_encounters(layout: Dictionary, extra_elites: int = 0) -> void:
+	var elites: Array = layout.get("masked_elites", []) as Array
+	var elite_count: int = mini(elites.size(), 1 + maxi(0, extra_elites))
+	for i: int in range(elite_count):
+		var e: Dictionary = elites[i] as Dictionary
+		var e_kind: StringName = e.get("kind", BlightActor.KIND_WARDEN) as StringName
+		spawn_blight_at(e_kind, e["center"] as Vector2, e["power"] as StringName, false)
+
+	var mimic: Dictionary = layout.get("mimic", {}) as Dictionary
+	if not mimic.is_empty():
+		spawn_blight_at(BlightActor.KIND_MIMIC, mimic["center"] as Vector2, &"", false)
+
+	for dp_v: Variant in layout.get("drowners", []) as Array:
+		spawn_blight_at(BlightActor.KIND_DROWNER, dp_v as Vector2, &"", false)
+
+	for wp_v: Variant in layout.get("wardens", []) as Array:
+		spawn_blight_at(BlightActor.KIND_WARDEN, wp_v as Vector2, &"", false)
+
+	for sp_v: Variant in layout.get("swarm_packs", []) as Array:
+		var center: Vector2 = sp_v as Vector2
+		for j: int in range(Tuning.SWARM_PACK_SIZE):
+			var ang: float = float(j) * TAU / float(Tuning.SWARM_PACK_SIZE)
+			spawn_blight_at(BlightActor.KIND_SWARMLING, center + Vector2(cos(ang) * 2.2, sin(ang) * 2.2), &"", false)
+
+
+func try_trigger_disguised_mimic(player_xz: Vector2) -> bool:
+	if not player_xz.is_finite():
+		return false
+	var r_sq: float = Tuning.INTERACT_RADIUS * Tuning.INTERACT_RADIUS
+	for b: BlightActor in _blights:
+		if is_instance_valid(b) and not b.is_queued_for_deletion() and not b.is_dead() and b.is_disguised():
+			var b_xz := Vector2(b.global_position.x, b.global_position.z)
+			if player_xz.distance_squared_to(b_xz) <= r_sq:
+				b.expose_mimic(0.0)
+				return true
+	return false
+
+
+func nearest_disguised_mimic_prompt(player_xz: Vector2) -> String:
+	if not player_xz.is_finite():
+		return ""
+	var r_sq: float = Tuning.INTERACT_RADIUS * Tuning.INTERACT_RADIUS
+	for b: BlightActor in _blights:
+		if is_instance_valid(b) and not b.is_queued_for_deletion() and not b.is_dead() and b.is_disguised():
+			var b_xz := Vector2(b.global_position.x, b.global_position.z)
+			if player_xz.distance_squared_to(b_xz) <= r_sq:
+				return "Kindle Shrine"
+	return ""
+
+
+func get_elite_statuses() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for b: BlightActor in _blights:
+		if is_instance_valid(b) and not b.is_queued_for_deletion() and not b.is_dead() and b.is_elite:
+			out.append({
+				"center": Vector2(b.global_position.x, b.global_position.z),
+				"power": b.elite_power,
+				"masked": b.has_elite_mask(),
+			})
+	return out
+
+
+func _on_husk_defeated(_actor: Node3D) -> void:
+	enemy_killed.emit(Tuning.EMBER_HUSK, false)
+
+
+func _on_wailer_defeated(_actor: Node3D) -> void:
+	enemy_killed.emit(Tuning.EMBER_WAILER, false)
+
+
+func _on_blight_defeated(_actor: Node3D, ember_reward: int, is_elite_flag: bool) -> void:
+	enemy_killed.emit(ember_reward, is_elite_flag)
 
 
 func summoned_husk_count() -> int:
@@ -149,6 +256,9 @@ func alive_count() -> int:
 			count += 1
 	for w: WailerEnemy in _wailers:
 		if is_instance_valid(w) and not w.is_queued_for_deletion() and not w.is_dead():
+			count += 1
+	for b: BlightActor in _blights:
+		if is_instance_valid(b) and not b.is_queued_for_deletion() and not b.is_dead():
 			count += 1
 	return count
 
@@ -217,6 +327,7 @@ func _physics_process(delta: float) -> void:
 			var beacon: MeshInstance3D = nest["beacon"] as MeshInstance3D
 			if is_instance_valid(beacon):
 				beacon.visible = false
+			nest_cleared.emit(Tuning.EMBER_NEST_CLEAR)
 
 	var token_candidates: Array[Dictionary] = []
 	for i: int in range(_husks.size() - 1, -1, -1):
@@ -267,6 +378,17 @@ func _physics_process(delta: float) -> void:
 				continue
 		w.step_ai(delta, _player, in_light, self, _time_scale_at(w.global_position), _water_scale_at(w.global_position), spd_mult, dmg_mult)
 
+	for i: int in range(_blights.size() - 1, -1, -1):
+		var b: BlightActor = _blights[i]
+		if not is_instance_valid(b) or b.is_queued_for_deletion() or b.is_dead():
+			_blights.remove_at(i)
+			continue
+		if not b.awake and not b.is_in_hitstop():
+			var sleep_b: float = player_xz.distance_to(Vector2(b.global_position.x, b.global_position.z))
+			if sleep_b >= Tuning.NESTS_WAKE_DIST:
+				continue
+		b.step_ai(delta, _player, _forms, _time_scale_at(b.global_position), _water_scale_at(b.global_position), spd_mult, dmg_mult)
+
 	tick_projectiles(delta)
 
 
@@ -311,6 +433,13 @@ func _enemy_speed_mult() -> float:
 		return 1.0
 	var m: float = float(enemy_speed_mult_fn.call())
 	return clampf(m, 0.25, 2.5) if is_finite(m) else 1.0
+
+
+func _enemy_hp_mult() -> float:
+	if not enemy_hp_mult_fn.is_valid():
+		return 1.0
+	var m: float = float(enemy_hp_mult_fn.call())
+	return clampf(m, 0.25, 4.0) if is_finite(m) else 1.0
 
 
 func _build_nest_beacon(center: Vector2) -> MeshInstance3D:

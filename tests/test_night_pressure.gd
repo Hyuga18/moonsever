@@ -116,6 +116,7 @@ func test_seeded_shrines_place_two_to_three_clear_of_boss_nests_and_water() -> v
 
 func test_main_scene_shrine_kindling_safe_zone_oil_hud_and_last_light() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().physics_frame
 

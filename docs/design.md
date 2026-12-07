@@ -103,10 +103,11 @@ First playable: Ember + Moonlight, the lantern light radius, parry, dodge, 1 rea
 - Gray boxes first to tune combat. Then CC0 bases plus Mixamo animations, customized in Blender and exported as compressed `.glb`.
 - Concept references in `concept/`:
   - `toya-turnaround.png`: the approved modeling reference (A-pose, empty hands, sword sheathed at the left hip).
-  - `tsukikage-blade.png`: the blade sheet. Its top view is wrong and needs redoing.
+  - `tsukikage-blade.png`: approved blade sheet (updated 2026-12-07; oval disc guard removed from middle spine view, open C-shaped crescent guard + pommel charm locked; previous pass archived as `tsukikage-blade-v1.png`).
   - `key-art-blight-moon.png`: the mood and the Blight look.
   - `toya-turnaround-v1-armed.png`: the first pass, superseded.
-  - `matron-design-sheet.png`, `realm-empty-house.png`, `key-art-toya-vs-matron.png`: first boss concepts (the Hundred-Mask Matron and her Realm), 2026-12-04. The Matron sheet still needs a back view.
+  - `matron-design-sheet.png`, `realm-empty-house.png`: approved first boss and Phase 3 Realm concepts (updated 2026-12-07 in unified crisp anime cel-shading; Matron sheet adds full back view and longer, more crooked arms; Empty House clears ~70–75% of center tatami floor with table pushed right; originals archived as `*-v1.png`).
+  - `key-art-toya-vs-matron.png`: mood key art (note: hero cape is drawn silver here; canonical cape is dark indigo per `toya-turnaround.png`).
 
 ## Blights (confirmed 2026-12-04)
 
@@ -125,7 +126,7 @@ Each type comes from one specific fear, and that fear decides how it fights and 
 
 ### First boss: the Hundred-Mask Matron (fear of losing family)
 
-A collapsed family house come alive: rafter ribs, roof-tile shoulders, beam-and-rope arms, a cluster of masks for a head, and a glowing hearth for a heart. Concept: `concept/matron-design-sheet.png`; still to do: a back view and longer, more crooked arms.
+A collapsed family house come alive: rafter ribs, roof-tile shoulders, beam-and-rope arms, a cluster of masks for a head, and a glowing hearth for a heart. Concept: `concept/matron-design-sheet.png` (updated 2026-12-07 with full back view and extra-long crooked arms; unified anime cel-shading).
 
 1. **Masks:** each mask is an attack (the crying mask screams projectiles, the smiling mask lures you in, the child mask summons Husks). Break the masks to take those attacks away.
 2. **Hearth:** with enough masks broken, the ribs open and the hearth is exposed. Hit it, or light her dead lanterns with Ember so she burns from the inside.

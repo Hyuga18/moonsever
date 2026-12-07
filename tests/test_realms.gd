@@ -196,6 +196,7 @@ func test_matron_empty_house_arena_door_lunges_parry_and_copy_form() -> void:
 func test_main_scene_sandbox_fill_realm_ember_dot_moon_slow_and_clash_win_ending() -> void:
 	var MainScene: PackedScene = load("res://scenes/main.tscn") as PackedScene
 	var main: Node3D = MainScene.instantiate()
+	main.progress_path = ""
 	add_child_autofree(main)
 	var player: PlayerController = main.get_node("Player") as PlayerController
 	var forms: FormRunner = player.get_node("FormRunner") as FormRunner

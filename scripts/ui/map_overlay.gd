@@ -236,6 +236,13 @@ class MapCanvas:
 			var col: Color = Color(0.66, 0.64, 0.56, 0.75) if bool(note.get("collected", false)) else Color(0.96, 0.91, 0.76, 1.0)
 			draw_rect(Rect2(np - Vector2(4.5, 4.5), Vector2(9.0, 9.0)), col, true)
 
+		# Wandering Masked Elites (violet-gold ringed diamond)
+		for elite_v: Variant in snapshot.get("elites", []) as Array:
+			var elite: Dictionary = elite_v as Dictionary
+			var ep: Vector2 = _world_to_canvas(elite["center"] as Vector2, rect)
+			draw_arc(ep, 7.5, 0.0, TAU, 18, Color(0.95, 0.80, 0.36, 0.90), 1.6, true)
+			_draw_diamond(ep, 5.5, Color(0.76, 0.44, 0.98, 1.0), true)
+
 		# Live player arrow
 		var p_pos: Vector2 = snapshot.get("player_pos", Vector2.ZERO) as Vector2
 		var p_fwd: Vector2 = snapshot.get("player_facing", Vector2(0.0, -1.0)) as Vector2
@@ -494,6 +501,7 @@ func _build_ui() -> void:
 	_add_legend_row(legend_box, &"diamond", _AMBER, true, "Kindled Shrine (safe zone)")
 	_add_legend_row(legend_box, &"diamond", _MOON, false, "Dead Shrine (discovered)")
 	_add_legend_row(legend_box, &"circle", _CRIMSON, true, "Blight Nest")
+	_add_legend_row(legend_box, &"diamond", Color(0.76, 0.44, 0.98, 1.0), true, "Masked Elite")
 	_add_legend_row(legend_box, &"diamond", _SLATE, true, "Ruin Landmark")
 	_add_legend_row(legend_box, &"diamond", _EMERALD, true, "Survivor")
 	_add_legend_row(legend_box, &"square", _CREAM, true, "Teacher's Note")

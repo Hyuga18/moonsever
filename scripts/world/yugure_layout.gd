@@ -200,6 +200,10 @@ static func generate(seed_value: int) -> Dictionary:
 	var survivor: Dictionary = _compute_survivor(poi_rng, ruin_islands, nest_points, shrines, water_zones)
 	var teacher_note: Dictionary = _compute_teacher_note(poi_rng, ruin_islands, nest_points, shrines, survivor, water_zones)
 
+	# Derive a third RNG stream for v0.4 Blights & Masked Elites so earlier MS-22/23/24 placements stay identical.
+	var v04_rng := SeededRng.new(seed_value ^ 0x3C59B1)
+	var v04: Dictionary = _compute_v04_encounters(v04_rng, seed_value, ruin_islands, nest_points, shrines, survivor, teacher_note, water_zones)
+
 	return {
 		"seed": seed_value,
 		"boss_square": {"center": BOSS_SQUARE_CENTER, "radius": BOSS_SQUARE_RADIUS},
@@ -210,6 +214,11 @@ static func generate(seed_value: int) -> Dictionary:
 		"shrines": shrines,
 		"survivor": survivor,
 		"teacher_note": teacher_note,
+		"masked_elites": v04["masked_elites"],
+		"mimic": v04["mimic"],
+		"drowners": v04["drowners"],
+		"wardens": v04["wardens"],
+		"swarm_packs": v04["swarm_packs"],
 	}
 
 
@@ -384,18 +393,25 @@ static func _find_open_poi(
 	nest_points: Array[Vector2],
 	avoid_pts: Array[Vector2],
 	water_zones: Array[Dictionary],
+	min_spawn_dist: float = 22.0,
 ) -> Vector2:
 	for _attempt: int in range(48):
 		var ang: float = rng.next_float() * TAU
 		var rad: float = lerpf(r_min, r_max, rng.next_float())
 		var cand := Vector2(cos(ang) * rad, sin(ang) * rad)
-		if _is_valid_poi_point(cand, 22.0, 18.0, 32.0, ruin_islands, nest_points, avoid_pts, water_zones):
+		if _is_valid_poi_point(cand, min_spawn_dist, 18.0, 32.0, ruin_islands, nest_points, avoid_pts, water_zones):
 			return cand
 	for step: int in range(24):
 		var ang: float = float(step) * (TAU / 24.0) + 0.25
 		for rad: float in [66.0, 92.0, 118.0]:
 			var cand := Vector2(cos(ang) * rad, sin(ang) * rad)
-			if _is_valid_poi_point(cand, 20.0, 14.0, 26.0, ruin_islands, nest_points, avoid_pts, water_zones):
+			if _is_valid_poi_point(cand, maxf(20.0, min_spawn_dist - 2.0), 14.0, 26.0, ruin_islands, nest_points, avoid_pts, water_zones):
+				return cand
+	for step: int in range(36):
+		var ang: float = float(step) * (TAU / 36.0) + 0.1
+		for rad: float in [58.0, 84.0, 110.0, 132.0]:
+			var cand := Vector2(cos(ang) * rad, sin(ang) * rad)
+			if _is_valid_poi_point(cand, min_spawn_dist, 12.0, 16.0, ruin_islands, nest_points, avoid_pts, water_zones):
 				return cand
 	return Vector2(36.0, -52.0)
 
@@ -429,3 +445,75 @@ static func _is_valid_poi_point(
 		if cand.distance_to(op) < min_other_dist:
 			return false
 	return true
+
+
+static func _compute_v04_encounters(
+	rng: SeededRng,
+	seed_value: int,
+	ruin_islands: Array[Dictionary],
+	nest_points: Array[Vector2],
+	shrines: Array[Dictionary],
+	survivor: Dictionary,
+	teacher_note: Dictionary,
+	water_zones: Array[Dictionary],
+) -> Dictionary:
+	var avoid: Array[Vector2] = [survivor["center"] as Vector2, teacher_note["center"] as Vector2]
+	for sh: Dictionary in shrines:
+		avoid.append(sh["center"] as Vector2)
+
+	var hostile_spawn_dist: float = Tuning.NESTS_WAKE_DIST + 8.0
+
+	# 2 wandering Masked Elite slots (slot 0 active by default; slot 1 activates on Blood Moon >= 1).
+	var masked_elites: Array[Dictionary] = []
+	for i: int in range(2):
+		var pos: Vector2 = _find_open_poi(rng, 58.0, 128.0, ruin_islands, nest_points, avoid, water_zones, hostile_spawn_dist)
+		avoid.append(pos)
+		masked_elites.append({
+			"center": pos,
+			"kind": BlightRules.KIND_WARDEN,
+			"power": BlightRules.roll_elite_power(seed_value, i),
+		})
+
+	# 1 disguised Mimic placed away from real shrines so it reads like a suspicious decoy shrine.
+	var mimic_pos: Vector2 = _find_open_poi(rng, 52.0, 122.0, ruin_islands, nest_points, avoid, water_zones, hostile_spawn_dist)
+	avoid.append(mimic_pos)
+	var mimic: Dictionary = {"center": mimic_pos}
+
+	# Drowners spawn inside each shallow water zone (flooded western terrace + Pond Shrine).
+	var drowners: Array[Vector2] = []
+	for wz: Dictionary in water_zones:
+		var wc: Vector2 = wz["center"] as Vector2
+		if wz.has("radius"):
+			var ang: float = rng.next_float() * TAU
+			var r: float = float(wz["radius"]) * 0.45
+			var pt: Vector2 = wc + Vector2(cos(ang) * r, sin(ang) * r)
+			drowners.append(pt if is_in_water(pt, water_zones) else wc)
+		elif wz.has("half_size"):
+			var hs: Vector2 = wz["half_size"] as Vector2
+			var pt := Vector2(
+				wc.x + lerpf(-hs.x * 0.5, hs.x * 0.5, rng.next_float()),
+				wc.y + lerpf(-hs.y * 0.5, hs.y * 0.5, rng.next_float()),
+			)
+			drowners.append(pt if is_in_water(pt, water_zones) else wc)
+
+	# 2 Hollow Wardens patrolling near ruin approaches.
+	var wardens: Array[Vector2] = []
+	for _w: int in range(2):
+		var wp: Vector2 = _find_open_poi(rng, 46.0, 120.0, ruin_islands, nest_points, avoid, water_zones, hostile_spawn_dist)
+		avoid.append(wp)
+		wardens.append(wp)
+
+	# 2 Swarmling pack centers.
+	var swarm_packs: Array[Vector2] = []
+	for _s: int in range(2):
+		var sp: Vector2 = _find_open_poi(rng, 44.0, 118.0, ruin_islands, nest_points, avoid, water_zones, hostile_spawn_dist)
+		avoid.append(sp)
+		swarm_packs.append(sp)
+
+	return {
+		"masked_elites": masked_elites,
+		"mimic": mimic,
+		"drowners": drowners,
+		"wardens": wardens,
+		"swarm_packs": swarm_packs,
+	}
