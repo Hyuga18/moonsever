@@ -351,6 +351,35 @@ static func action_label(bindings: Dictionary, action: StringName) -> String:
 	return " / ".join(labels)
 
 
+static func short_key(label: String) -> String:
+	var primary: String = label.split(" / ")[0].strip_edges()
+	match primary.to_lower():
+		"left click":
+			return "LMB"
+		"right click":
+			return "RMB"
+		"middle click":
+			return "MMB"
+		"mouse 4":
+			return "M4"
+		"mouse 5":
+			return "M5"
+		"left shift":
+			return "Shift"
+		"right shift":
+			return "RShift"
+		"left ctrl":
+			return "LCtrl"
+		"right ctrl":
+			return "RCtrl"
+		"left alt":
+			return "LAlt"
+		"right alt":
+			return "RAlt"
+		_:
+			return primary.substr(0, 6) if primary.length() > 6 else primary
+
+
 static func apply_to_input_map(bindings: Dictionary) -> void:
 	var safe: Dictionary = _clone(bindings)
 	for action: StringName in InputActions.ALL:

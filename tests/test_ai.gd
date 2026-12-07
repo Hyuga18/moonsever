@@ -125,7 +125,7 @@ func test_spawner_nests_counts_and_wake_radius() -> void:
 		Vector2(-60.0, -40.0),
 	]
 	spawner.spawn_nests(points)
-	var expected_total: int = Tuning.NESTS_COUNT * (Tuning.NESTS_HUSKS + Tuning.NESTS_WAILERS)
+	var expected_total: int = points.size() * (Tuning.NESTS_HUSKS + Tuning.NESTS_WAILERS)
 	assert_eq(spawner.alive_count(), expected_total)
 
 	spawner._physics_process(1.0 / 60.0)

@@ -3,6 +3,8 @@ extends Node3D
 @onready var _sky_controller: SkyController = $SkyController
 @onready var _controls_menu: ControlsMenu = $ControlsMenu
 @onready var _hud: HudOverlay = $Hud
+@onready var _interact_overlay: InteractOverlay = $InteractOverlay
+@onready var _map_overlay: MapOverlay = $MapOverlay
 @onready var _field: YugureField = $Field
 @onready var _player: PlayerController = $Player
 @onready var _enemy_spawner: EnemySpawner = $EnemySpawner
@@ -18,6 +20,9 @@ const _SANDBOX_LATERAL_OFFSETS: Array[float] = [0.0, -2.2, 2.2, -3.8, 3.8]
 var night: NightState = NightState.new()
 var sandbox: SandboxState = SandboxState.new()
 var realm: RealmState = RealmState.new()
+var pressure: NightPressure = NightPressure.new()
+var progress_path: String = ProgressStore.CONFIG_PATH
+var progress: ProgressStore = ProgressStore.new()
 var run_seed: int = _INITIAL_RUN_SEED
 
 var _forms: FormRunner
@@ -30,6 +35,7 @@ var _sandbox_spawn_seq: int = 0
 var _time_since_combat: float = 0.0
 var _last_player_hp: float = Tuning.PLAYER_HP
 var _settings_path: String = CombatFeel.SETTINGS_PATH
+var _nearest_interact: Dictionary = {}
 
 
 func _ready() -> void:
@@ -40,6 +46,8 @@ func _ready() -> void:
 	var bindings: Dictionary = BindingsStore.load_from_disk()
 	BindingsStore.apply_to_input_map(bindings)
 	var resonance_mult: float = CombatFeel.load_resonance_mult(_settings_path)
+	progress = ProgressStore.new(progress_path)
+	progress.load_from_disk()
 
 	if _player != null:
 		_forms = _player.get_node_or_null("FormRunner") as FormRunner
@@ -47,6 +55,8 @@ func _ready() -> void:
 		if _forms != null:
 			_forms.resonance_window_mult = resonance_mult
 			_forms.realm_charge_fn = Callable(realm, &"add_charge")
+			_forms.damage_mult_fn = Callable(self, &"_player_damage_mult")
+			_forms.last_light_fn = Callable(self, &"_is_last_light")
 			_forms.area_impact.connect(_on_area_impact)
 			_forms.hit_landed.connect(_on_player_hit_landed)
 			_forms.swing_started.connect(_on_player_swing_started)
@@ -57,11 +67,20 @@ func _ready() -> void:
 			if _hud != null:
 				_forms.spirit_refused.connect(_hud.flash_spirit_refused)
 		if _lantern != null:
+			_lantern.radius_mult_fn = Callable(pressure, &"oil_radius_mult")
+			_lantern.safe_zone_fn = Callable(self, &"_is_in_safe_shrine")
 			_lantern.area_impact.connect(_on_area_impact)
+			_lantern.flare_triggered.connect(_on_lantern_flare_triggered)
 
 	if _enemy_spawner != null:
 		_enemy_spawner.wailer_cast_started.connect(_on_wailer_cast_started)
 		_enemy_spawner.time_scale_fn = Callable(realm, &"enemy_time_scale")
+		_enemy_spawner.enemy_damage_mult_fn = Callable(self, &"_enemy_damage_mult")
+		_enemy_spawner.enemy_speed_mult_fn = Callable(self, &"_enemy_speed_mult")
+		if _field != null:
+			_enemy_spawner.water_speed_fn = Callable(_field, &"water_speed_scale_at")
+	if _player != null and _field != null:
+		_player.water_speed_fn = Callable(_field, &"water_speed_scale_at")
 
 	if _controls_menu != null:
 		_controls_menu.setup(bindings)
@@ -73,10 +92,20 @@ func _ready() -> void:
 		_controls_menu.menu_closed.connect(_on_menu_closed)
 		if _hud != null:
 			_controls_menu.bindings_changed.connect(_hud.update_bindings)
+		if _map_overlay != null:
+			_controls_menu.bindings_changed.connect(_map_overlay.update_bindings)
 
 	if _hud != null:
 		_hud.update_bindings(bindings)
 		_hud.retry_requested.connect(_on_retry_requested)
+
+	if _map_overlay != null:
+		_map_overlay.update_bindings(bindings)
+		_map_overlay.closed.connect(_on_sub_overlay_closed)
+
+	if _interact_overlay != null:
+		_interact_overlay.blessing_chosen.connect(_on_blessing_chosen)
+		_interact_overlay.closed.connect(_on_sub_overlay_closed)
 
 	if _matron != null:
 		_matron.woken.connect(_on_matron_woken)
@@ -91,9 +120,15 @@ func start_run(seed_value: int) -> void:
 	run_seed = seed_value
 	_sandbox_spawn_seq = 0
 	_time_since_combat = 0.0
+	_nearest_interact.clear()
 	night.reset()
 	realm.reset()
+	pressure.reset()
 	_sync_realm_visual()
+	if _interact_overlay != null and _interact_overlay.is_open():
+		_interact_overlay.close_overlay()
+	if _map_overlay != null and _map_overlay.is_open():
+		_map_overlay.close_map()
 	get_tree().paused = false
 	BindingsStore.release_all_actions()
 
@@ -123,6 +158,10 @@ func start_run(seed_value: int) -> void:
 			var center: Vector2 = sq["center"] as Vector2
 			_matron.global_position = Vector3(center.x, YugureField.height_at(center.x, center.y), center.y)
 			_matron.setup(_player, _forms, _enemy_spawner, run_seed)
+		if _field.interactables != null:
+			_field.interactables.update_discovery(spawn)
+
+	_sync_pressure_modifiers()
 
 	if _sky_controller != null:
 		_sky_controller.set_realm_tint(&"", 0.0)
@@ -147,11 +186,26 @@ func _physics_process(delta: float) -> void:
 	_step_realm_and_clash(delta)
 
 	if _player != null:
+		var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
+		if _field != null:
+			_field.update_active_chunks(player_xz, night.boss_awake)
+			if _field.interactables != null:
+				_field.interactables.update_discovery(player_xz)
+				_nearest_interact = _field.interactables.nearest_interactable(player_xz)
+			else:
+				_nearest_interact.clear()
+		var in_safe_shrine: bool = _is_in_safe_shrine(player_xz)
+		var inf_flare: bool = _lantern != null and _lantern.rules.infinite_charges
+		pressure.tick_oil(delta, night.clock_frozen or night.boss_awake, in_safe_shrine, inf_flare)
+		_sync_pressure_modifiers()
+
 		if _player.stats.hp < _last_player_hp - 0.001:
 			_time_since_combat = 0.0
 		else:
 			_time_since_combat += delta
 		CombatFeel.tick_regen(_player.stats, _time_since_combat, night.boss_awake, delta)
+		if in_safe_shrine and _player.stats.hp > 0.0 and _player.stats.hp < _player.stats.max_hp:
+			_player.stats.hp = minf(_player.stats.max_hp, _player.stats.hp + Tuning.SHRINE_SAFE_HEAL_PER_SEC * delta)
 		_last_player_hp = _player.stats.hp
 
 	var player_dead: bool = _player != null and not _player.stats.god_mode and _player.stats.hp <= 0.0
@@ -182,6 +236,20 @@ func _physics_process(delta: float) -> void:
 
 	if prev_outcome == NightState.OUTCOME_RUNNING and night.outcome != NightState.OUTCOME_RUNNING:
 		_present_end_screen()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if night.outcome != NightState.OUTCOME_RUNNING:
+		return
+	if _has_modal_open():
+		return
+	if event.is_action_pressed(InputActions.MAP):
+		get_viewport().set_input_as_handled()
+		toggle_map()
+		return
+	if event.is_action_pressed(InputActions.INTERACT):
+		if try_interact():
+			get_viewport().set_input_as_handled()
 
 
 func _notification(what: int) -> void:
@@ -224,7 +292,7 @@ func _on_resonance_window_opened() -> void:
 
 
 func _on_parry_landed(_reflected: bool) -> void:
-	realm.add_charge(Tuning.REALM_GAIN_SPECIAL)
+	realm.add_charge(Tuning.REALM_GAIN_SPECIAL * pressure.blessing_realm_gain_mult())
 	var pw: Dictionary = CombatFeel.parry_weight()
 	if _player != null:
 		_player.apply_hitstop(float(pw["hitstop"]))
@@ -241,6 +309,173 @@ func _on_attack_resolved(_outcome: StringName) -> void:
 func _on_wailer_cast_started(_pos: Vector3) -> void:
 	if _sfx != null:
 		_sfx.play(&"wailer_windup", 0.05, -5.0)
+
+
+func _on_lantern_flare_triggered(_origin: Vector3, _hits: Array[Dictionary]) -> void:
+	pressure.spend_flare_oil(_lantern != null and _lantern.rules.infinite_charges)
+
+
+func _player_damage_mult() -> float:
+	return pressure.total_player_damage_mult(night.t01())
+
+
+func _is_last_light() -> bool:
+	return pressure.is_last_light(night.t01())
+
+
+func _enemy_damage_mult() -> float:
+	return pressure.total_enemy_damage_mult(night.t01())
+
+
+func _enemy_speed_mult() -> float:
+	return pressure.total_enemy_speed_mult(night.t01())
+
+
+func _is_in_safe_shrine(pos_xz: Vector2) -> bool:
+	return _field != null and _field.interactables != null and _field.interactables.is_in_safe_shrine(pos_xz)
+
+
+func _has_modal_open() -> bool:
+	return (
+		(_controls_menu != null and _controls_menu.is_open())
+		or (_interact_overlay != null and _interact_overlay.is_open())
+		or (_map_overlay != null and _map_overlay.is_open())
+	)
+
+
+func _sync_pressure_modifiers() -> void:
+	if _forms == null:
+		return
+	_forms.arsenal.cost_mult = Tuning.LAST_LIGHT_SPIRIT_DISCOUNT if pressure.is_last_light(night.t01()) else 1.0
+	_forms.arsenal.cooldown_mult = pressure.blessing_cooldown_mult()
+	_forms.spirit_gain_mult = pressure.blessing_spirit_gain_mult()
+	_forms.realm_gain_mult = pressure.blessing_realm_gain_mult()
+
+
+func _on_sub_overlay_closed() -> void:
+	if _controls_menu != null and night.outcome == NightState.OUTCOME_RUNNING:
+		_controls_menu.pause_locked = false
+
+
+func _on_blessing_chosen(blessing_id: StringName) -> void:
+	if not pressure.apply_blessing(blessing_id):
+		return
+	if _player != null:
+		if blessing_id == NightPressure.BLESSING_LANTERN_RESERVE:
+			_player.stats.max_hp += 25.0
+			if _player.stats.god_mode or _player.stats.hp > 0.0:
+				_player.stats.hp = minf(_player.stats.max_hp, _player.stats.hp + 25.0)
+				_last_player_hp = _player.stats.hp
+		elif blessing_id == NightPressure.BLESSING_SPIRIT_WELL:
+			_player.stats.max_spirit += 25.0
+			_player.stats.gain_spirit(25.0)
+	_sync_pressure_modifiers()
+	_sync_hud(0.0)
+
+
+func try_interact() -> bool:
+	if _player == null or _field == null or _field.interactables == null or night.outcome != NightState.OUTCOME_RUNNING:
+		return false
+	if not _player.stats.god_mode and _player.stats.hp <= 0.0:
+		return false
+	if _has_modal_open():
+		return false
+	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
+	var target: Dictionary = _field.interactables.nearest_interactable(player_xz)
+	if target.is_empty():
+		return false
+	var kind: StringName = target["kind"] as StringName
+	if kind == WorldInteractables.KIND_SHRINE:
+		var sh_idx: int = int(target["index"])
+		var sh: Dictionary = _field.interactables.kindle_shrine(sh_idx)
+		if sh.is_empty():
+			return false
+		pressure.shrines_kindled += 1
+		pressure.refill_oil(Tuning.SHRINE_OIL_REFILL)
+		_player.stats.hp = minf(_player.stats.max_hp, _player.stats.hp + Tuning.SHRINE_KINDLE_HEAL)
+		_last_player_hp = _player.stats.hp
+		_nearest_interact.clear()
+		if _sfx != null:
+			_sfx.play(&"realm_open", 0.04, -3.5)
+		var choices: Array[Dictionary] = NightPressure.roll_shrine_choices(run_seed, sh_idx)
+		if _interact_overlay != null:
+			if _controls_menu != null:
+				_controls_menu.pause_locked = true
+			_interact_overlay.open_shrine_choices(String(sh["name"]), choices)
+		_sync_hud(0.0)
+		return true
+
+	if kind == WorldInteractables.KIND_SURVIVOR:
+		var surv: Dictionary = _field.interactables.rescue_survivor()
+		if surv.is_empty():
+			return false
+		var surv_id: StringName = surv["id"] as StringName
+		if progress.record_survivor(surv_id):
+			var save_err: Error = progress.save_to_disk()
+			if save_err != OK:
+				push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
+		_nearest_interact.clear()
+		if _sfx != null:
+			_sfx.play(&"resonance", 0.03, -4.0)
+		if _interact_overlay != null:
+			if _controls_menu != null:
+				_controls_menu.pause_locked = true
+			_interact_overlay.open_survivor_rescue(
+				surv,
+				progress.rescued_survivors.size(),
+				ProgressStore.SURVIVORS.size(),
+			)
+		_sync_hud(0.0)
+		return true
+
+	if kind == WorldInteractables.KIND_NOTE:
+		var note: Dictionary = _field.interactables.collect_teacher_note()
+		if note.is_empty():
+			return false
+		var note_id: StringName = note["id"] as StringName
+		if progress.record_note(note_id):
+			var save_err: Error = progress.save_to_disk()
+			if save_err != OK:
+				push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
+		if _sfx != null:
+			_sfx.play(&"resonance", 0.04, -5.0)
+		if _interact_overlay != null:
+			if _controls_menu != null:
+				_controls_menu.pause_locked = true
+			_interact_overlay.open_teacher_note(
+				note,
+				progress.collected_notes.size(),
+				ProgressStore.TEACHER_NOTES.size(),
+			)
+		_sync_hud(0.0)
+		return true
+
+	return false
+
+
+func toggle_map() -> bool:
+	if _map_overlay == null:
+		return false
+	if _map_overlay.is_open():
+		_map_overlay.close_map()
+		return true
+	if night.outcome != NightState.OUTCOME_RUNNING or _has_modal_open():
+		return false
+	var snap: Dictionary = _field.interactables.get_map_snapshot() if (_field != null and _field.interactables != null) else {}
+	snap["seed"] = run_seed
+	snap["blight_stage_name"] = pressure.blight_stage_name(night.t01())
+	snap["water_zones"] = _field.water_zones if _field != null else []
+	snap["nests"] = _enemy_spawner.get_nest_statuses() if _enemy_spawner != null else []
+	snap["player_pos"] = Vector2(_player.global_position.x, _player.global_position.z) if _player != null else Vector2.ZERO
+	snap["player_facing"] = _player.facing if _player != null else Vector2(0.0, -1.0)
+	snap["rescued_total"] = progress.rescued_survivors.size()
+	snap["survivors_max"] = ProgressStore.SURVIVORS.size()
+	snap["notes_total"] = progress.collected_notes.size()
+	snap["notes_max"] = ProgressStore.TEACHER_NOTES.size()
+	if _controls_menu != null:
+		_controls_menu.pause_locked = true
+	_map_overlay.open_map(snap)
+	return true
 
 
 func _on_resonance_window_changed(mult: float) -> void:
@@ -416,12 +651,13 @@ func _refill_sandbox_resource(key: StringName) -> void:
 	if night.outcome != NightState.OUTCOME_RUNNING:
 		return
 	if key == SandboxState.KEY_UNLIMITED_SPIRIT and _player != null:
-		_player.stats.spirit = Tuning.SPIRIT_MAX
+		_player.stats.spirit = _player.stats.max_spirit
 	elif key == SandboxState.KEY_GOD_MODE and _player != null:
 		_player.stats.hp = _player.stats.max_hp
 		_last_player_hp = _player.stats.hp
 	elif key == SandboxState.KEY_UNLIMITED_FLARE and _lantern != null:
 		_lantern.rules.charges = Tuning.LANTERN_FLARE_CHARGES
+		pressure.oil = Tuning.LANTERN_OIL_MAX
 
 
 func _on_sandbox_flag_toggled(key: StringName, enabled: bool) -> void:
@@ -502,6 +738,10 @@ func _present_end_screen() -> void:
 	BindingsStore.release_all_actions()
 	if _player != null:
 		_player.restore_time_scale()
+	if _interact_overlay != null and _interact_overlay.is_open():
+		_interact_overlay.close_overlay()
+	if _map_overlay != null and _map_overlay.is_open():
+		_map_overlay.close_map()
 	if _controls_menu != null:
 		_controls_menu.pause_locked = true
 		if _controls_menu.is_open():
@@ -528,19 +768,32 @@ func _sync_hud(delta: float) -> void:
 	if _forms != null:
 		cds[1] = _forms.arsenal.cooldown_left(2, now)
 		cds[2] = _forms.arsenal.cooldown_left(3, now)
+		cd_maxs[1] = _forms.arsenal.form_cooldown(active_style, 2)
+		cd_maxs[2] = _forms.arsenal.form_cooldown(active_style, 3)
 
+	var night_t01: float = night.t01()
 	_hud.update_state({
 		"hp": _player.stats.hp,
 		"max_hp": _player.stats.max_hp,
 		"spirit": _player.stats.spirit,
-		"max_spirit": Tuning.SPIRIT_MAX,
+		"max_spirit": _player.stats.max_spirit,
 		"active_style": active_style,
 		"cd": cds,
 		"cd_max": cd_maxs,
 		"flare_charges": _lantern.rules.charges if _lantern != null else 0,
 		"flare_max": Tuning.LANTERN_FLARE_CHARGES,
+		"oil": pressure.oil,
+		"oil_max": Tuning.LANTERN_OIL_MAX,
+		"oil_state": pressure.oil_state(),
 		"night_t": night.t,
 		"clock_frozen": night.clock_frozen,
+		"blight_stage": pressure.blight_stage(night_t01),
+		"blight_stage_name": pressure.blight_stage_name(night_t01),
+		"dawn_mult": pressure.dawn_damage_mult(night_t01),
+		"last_light": pressure.is_last_light(night_t01),
+		"shrines_kindled": pressure.shrines_kindled,
+		"shrines_total": _field.interactables.shrine_count() if (_field != null and _field.interactables != null) else 0,
+		"interact_prompt": String(_nearest_interact.get("label", "")),
 		"sandbox_active": sandbox.is_any_active(),
 		"boss_awake": night.boss_awake,
 		"boss_phase": _matron.brain.phase if _matron != null else MatronBrain.PHASE_ASLEEP,

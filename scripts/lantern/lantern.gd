@@ -11,6 +11,8 @@ const _FLARE_VFX_DURATION: float = 0.35
 const _LIGHT_COLOR := Color(1.0, 0.72, 0.36, 1.0)
 
 var rules: LanternRules = LanternRules.new()
+var radius_mult_fn: Callable = Callable()
+var safe_zone_fn: Callable = Callable()
 
 var _player: PlayerController
 var _light: OmniLight3D
@@ -23,7 +25,7 @@ func _ready() -> void:
 		_player = get_parent() as PlayerController
 		var forms: FormRunner = _player.get_node_or_null("FormRunner") as FormRunner
 		if forms != null:
-			forms.light_mult_fn = Callable(LanternRules, &"light_mult_3d")
+			forms.light_mult_fn = Callable(self, &"get_light_mult_3d")
 
 	_light = get_node_or_null("OmniLight3D") as OmniLight3D
 	if _light == null:
@@ -48,6 +50,7 @@ func reset_state() -> void:
 	_pulse_left = 0.0
 	if _light != null:
 		_light.light_energy = _BASE_ENERGY
+		_light.omni_range = Tuning.LANTERN_RADIUS
 
 
 func _clear_vfx() -> void:
@@ -62,12 +65,30 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed(InputActions.FLARE):
 		var now: float = _player.sim_time if _player != null else 0.0
 		try_flare(now)
+	if _light != null:
+		_light.omni_range = Tuning.LANTERN_RADIUS * _current_radius_mult()
 	_tick_vfx(delta)
 
 
+func _current_radius_mult() -> float:
+	if not radius_mult_fn.is_valid():
+		return 1.0
+	var rm: float = float(radius_mult_fn.call())
+	return clampf(rm, 0.25, 2.0) if is_finite(rm) else 1.0
+
+
+func get_light_mult_3d(player_pos: Vector3, point: Vector3) -> float:
+	if safe_zone_fn.is_valid() and bool(safe_zone_fn.call(Vector2(point.x, point.z))):
+		return Tuning.LANTERN_IN_LIGHT_MULT
+	return LanternRules.light_mult_3d(player_pos, point, _current_radius_mult())
+
+
 func is_point_in_light(world_pos: Vector3) -> bool:
+	var target_xz := Vector2(world_pos.x, world_pos.z)
+	if safe_zone_fn.is_valid() and bool(safe_zone_fn.call(target_xz)):
+		return true
 	var origin: Vector3 = _player.global_position if _player != null else global_position
-	return LanternRules.in_light(Vector2(origin.x, origin.z), Vector2(world_pos.x, world_pos.z))
+	return LanternRules.in_light(Vector2(origin.x, origin.z), target_xz, _current_radius_mult())
 
 
 func try_flare(now: float) -> bool:

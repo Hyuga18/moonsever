@@ -27,6 +27,7 @@ var _cel_mats: Array[ShaderMaterial] = []
 @onready var _body_mesh: MeshInstance3D = $Visual/Body
 @onready var _telegraph: MeshInstance3D = $TelegraphMesh
 @onready var _label: Label3D = $Label3D
+@onready var _nav_agent: EnemyNavAgent = get_node_or_null("NavAgent") as EnemyNavAgent
 
 
 func _ready() -> void:
@@ -126,14 +127,23 @@ func step_ai(
 	in_light: bool,
 	spawner: EnemySpawner,
 	time_scale: float = 1.0,
+	water_scale: float = 1.0,
+	speed_mult: float = 1.0,
+	damage_mult: float = 1.0,
 ) -> void:
 	if is_dead() or not is_instance_valid(player):
 		return
 	if _hitstop_left > 0.0:
 		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
+		if _nav_agent != null:
+			_nav_agent.stop()
 		return
 
 	var ts: float = clampf(time_scale, 0.05, 4.0) if is_finite(time_scale) else 1.0
+	var ws: float = clampf(water_scale, 0.25, 2.0) if is_finite(water_scale) else 1.0
+	var sm: float = clampf(speed_mult, 0.25, 2.5) if is_finite(speed_mult) else 1.0
+	var dm: float = clampf(damage_mult, 0.25, 3.0) if is_finite(damage_mult) else 1.0
+	var move_scale: float = ws * sm
 	var eff_dt: float = delta * ts
 
 	if _blind_left > 0.0:
@@ -185,7 +195,7 @@ func step_ai(
 			# Spawn inside the Wailer's capsule and aim in 3D so shots follow slopes and never skip past thin walls.
 			var shot_origin: Vector3 = global_position + Vector3(0.0, 1.3, 0.0)
 			var target_pos: Vector3 = player.global_position + Vector3(0.0, 1.0, 0.0)
-			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin)
+			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin, Tuning.WAILER_SHOT_DMG * dm)
 	elif next_state != EnemyAI.WAILER_CAST or prev_state != EnemyAI.WAILER_CAST:
 		_cast_t = 0.0
 		if next_state == EnemyAI.WAILER_CAST and prev_state != EnemyAI.WAILER_CAST and spawner != null:
@@ -199,15 +209,32 @@ func step_ai(
 			_telegraph.scale = Vector3.ONE * lerpf(0.18, 0.78, frac)
 
 	var move_xz := Vector2.ZERO
+	var used_nav: bool = false
 	if dist > 0.05:
 		var dir: Vector2 = to_player / dist
 		if state == EnemyAI.WAILER_REPOSITION:
+			var move_speed: float = _MOVE_SPEED * move_scale
 			if in_light or dist < Tuning.WAILER_KEEP_MIN:
-				move_xz = -dir * _MOVE_SPEED
+				if _nav_agent != null and _nav_agent.has_active_nav():
+					var limit: float = YugureLayout.FIELD_HALF - 4.0
+					var rx: float = clampf(global_position.x - dir.x * 8.0, -limit, limit)
+					var rz: float = clampf(global_position.z - dir.y * 8.0, -limit, limit)
+					var retreat_goal := Vector3(rx, YugureLayout.height_at(rx, rz), rz)
+					move_xz = _nav_agent.steer(global_position, retreat_goal, -dir, move_speed, eff_dt, ts)
+					used_nav = true
+				else:
+					move_xz = -dir * move_speed
 			elif dist > Tuning.WAILER_KEEP_MAX:
-				move_xz = dir * _MOVE_SPEED
+				if _nav_agent != null and _nav_agent.has_active_nav():
+					move_xz = _nav_agent.steer(global_position, player.global_position, dir, move_speed, eff_dt, ts)
+					used_nav = true
+				else:
+					move_xz = dir * move_speed
 		if state == EnemyAI.WAILER_REPOSITION or state == EnemyAI.WAILER_CAST:
 			_face_dir(dir, eff_dt)
+
+	if not used_nav and _nav_agent != null:
+		_nav_agent.stop()
 
 	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * eff_dt))
 	if not is_on_floor():
@@ -248,6 +275,8 @@ func _update_label() -> void:
 
 func _die() -> void:
 	state = EnemyAI.WAILER_DEAD
+	if _nav_agent != null:
+		_nav_agent.disable()
 	if _telegraph != null:
 		_telegraph.visible = false
 	remove_from_group(&"combat_target")
