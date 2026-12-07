@@ -173,13 +173,13 @@ Default keyboard and mouse:
 
 Goal: find out whether the fighting is fun.
 
-**In:** gray-box Tōya (turnaround for proportions only) · a small piece of Yūgure (one open field, one ruin island, the boss square) · Ember + Moonlight with all 3 Forms each and Style switching · Spirit, Resonance, perfect dodge, Mirror Guard · 1 reaction (Ember → Moonlight Eclipse) · lantern light radius + Flare · Husk + Wailer · the Matron, phases 1–2 (Masks, Hearth) · night timer with dusk → dawn lighting · basic HUD (HP, Spirit, Style, cooldowns) · rebindable keys · breakable fences, stone lanterns and paper doors.
+**In:** gray-box Tōya (turnaround for proportions only) · a small piece of Yūgure (one open field, one ruin island, the boss square) · Ember + Moonlight with all 3 Forms each and Style switching · Spirit, Resonance (with visible/audible cue and configurable window), perfect dodge, Mirror Guard · 1 reaction (Ember → Moonlight Eclipse) · lantern light radius + Flare · Husk (max 2 attack tokens, others circle) + Wailer (pale cyan telegraph + wind-up audio) · out-of-combat regen after 4 s (`+4` HP/s paused while Matron is awake, `+8` Spirit/s) · hitstop (`40-80 ms`), camera shake, knockback, placeholder procedural SFX · the Matron, phases 1–2 (Masks, Hearth) · night timer with dusk → dawn lighting · basic HUD (HP, Spirit, Style, cooldowns) · rebindable keys · Pause-menu Sandbox mode · breakable fences, stone lanterns and paper doors.
 
 **Later:** Realm + Realm clash, Matron phase 3, the full seeded map, the other Blights and elites, the other Styles and reactions, kindling shrines and oil risk, Blight moon scaling and Dawn power, map, survivors and notes, the hub and Embers, gamepad, the Blender art pass.
 
 **Done:** start a night, fight Husks and Wailers across one field with Ember and Moonlight, beat Matron phases 1–2, at a steady 60+ fps on desktop.
 
-**After v0.1:** Realm + Matron phase 3 → full Yūgure map with seeds → other Blights → hub + Embers → more Styles → Blender art pass.
+**After v0.1 (updated 2026-12-07):** early stylized crisp anime vertical-slice art pass (1-page Art Bible + concept fixes + headless Blender `bpy` / cel-shading + Forward+ fog/glow/particles) → Realm + Matron phase 3 → full Yūgure map with seeds → other Blights → hub + Embers → more Styles.
 
 ## Open questions (next planning steps)
 

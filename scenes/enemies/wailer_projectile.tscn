@@ -1,0 +1,21 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/enemies/wailer_projectile.gd" id="1_proj"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_shot"]
+shading_mode = 0
+albedo_color = Color(0.55, 0.96, 1, 1)
+emission_enabled = true
+emission = Color(0.55, 0.96, 1, 1)
+emission_energy_multiplier = 2.6
+
+[sub_resource type="SphereMesh" id="SphereMesh_shot"]
+material = SubResource("Mat_shot")
+radius = 0.28
+height = 0.56
+
+[node name="WailerProjectile" type="Node3D"]
+script = ExtResource("1_proj")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+mesh = SubResource("SphereMesh_shot")

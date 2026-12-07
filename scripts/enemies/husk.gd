@@ -1,0 +1,242 @@
+class_name HuskEnemy
+extends CharacterBody3D
+
+const _IDLE_COLOR := Color(0.11, 0.11, 0.14, 1.0)
+const _GRAB_COLOR := Color(0.55, 0.18, 0.24, 1.0)
+const _EMBER_FLASH := Color(0.96, 0.45, 0.16, 1.0)
+const _MOON_FLASH := Color(0.58, 0.78, 1.0, 1.0)
+const _GOLD_FLASH := Color(1.0, 0.88, 0.45, 1.0)
+const _GRAB_COOLDOWN: float = 0.6
+const _GRAB_CLING_DIST: float = 0.95
+const _GRAB_CLING_SPEED: float = Tuning.PLAYER_WALK * 0.40
+
+var stats: CombatStats = CombatStats.new(Tuning.HUSK_HP, Tuning.HUSK_HP, 0.0)
+var state: StringName = EnemyAI.HUSK_IDLE
+var awake: bool = false
+
+var _grab_t: float = 0.0
+var _grab_cd: float = 0.0
+var _stagger_left: float = 0.0
+var _flash_left: float = 0.0
+var _hitstop_left: float = 0.0
+var _knockback: Vector2 = Vector2.ZERO
+var _body_mat: StandardMaterial3D
+
+@onready var _visual: Node3D = $Visual
+@onready var _body_mesh: MeshInstance3D = $Visual/Body
+@onready var _label: Label3D = $Label3D
+
+
+func _ready() -> void:
+	collision_layer = Tuning.LAYER_ENEMY
+	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_PLAYER | Tuning.LAYER_ENEMY
+	add_to_group(&"combat_target")
+	add_to_group(&"enemy")
+	if _body_mesh != null:
+		_body_mat = StandardMaterial3D.new()
+		_body_mat.albedo_color = _IDLE_COLOR
+		_body_mat.roughness = 0.88
+		_body_mesh.material_override = _body_mat
+		for arm_name: String in ["ArmL", "ArmR"]:
+			var arm: MeshInstance3D = _visual.get_node_or_null(arm_name) as MeshInstance3D
+			if arm != null:
+				arm.material_override = _body_mat
+	_update_label()
+
+
+func wake() -> void:
+	if not is_dead():
+		awake = true
+		if state == EnemyAI.HUSK_IDLE:
+			state = EnemyAI.HUSK_CHASE
+
+
+func is_dead() -> bool:
+	return state == EnemyAI.HUSK_DEAD or stats.hp <= 0.0
+
+
+func is_token_eligible() -> bool:
+	return awake and not is_dead() and _stagger_left <= 0.0
+
+
+func apply_hitstop(duration: float) -> void:
+	if is_finite(duration) and duration > 0.0:
+		_hitstop_left = maxf(_hitstop_left, duration)
+
+
+func is_in_hitstop() -> bool:
+	return _hitstop_left > 0.0
+
+
+func take_hit(event: Dictionary) -> void:
+	if is_dead():
+		return
+	wake()
+	var dmg: float = float(event.get("dmg", 0.0))
+	var killed: bool = stats.damage(dmg)
+	var kb: Variant = event.get("knockback", Vector2.ZERO)
+	if kb is Vector2:
+		var kb_v: Vector2 = kb as Vector2
+		if kb_v.is_finite() and kb_v.length_squared() > 0.0:
+			_knockback = kb_v
+	var hs: float = float(event.get("hitstop", 0.0))
+	if hs > 0.0:
+		apply_hitstop(hs)
+
+	var is_res: bool = bool(event.get("resonance", false))
+	var is_ecl: bool = bool(event.get("eclipse", false))
+	var elem: StringName = event.get("element", Arsenal.STYLE_EMBER) as StringName
+	var col: Color = _GOLD_FLASH if (is_res or is_ecl) else (_EMBER_FLASH if elem == Arsenal.STYLE_EMBER else _MOON_FLASH)
+	_flash(col, 0.18)
+	_update_label()
+
+	if killed:
+		_die()
+
+
+func apply_flare(push: Vector2, blind: float) -> void:
+	if is_dead():
+		return
+	wake()
+	_knockback = push
+	_stagger_left = maxf(_stagger_left, blind)
+	_grab_t = 0.0
+	_flash(_GOLD_FLASH, 0.25)
+
+
+func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_token: bool = true) -> void:
+	if is_dead() or not is_instance_valid(player):
+		return
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
+		return
+
+	if _stagger_left > 0.0:
+		_stagger_left = maxf(0.0, _stagger_left - delta)
+	if _grab_cd > 0.0:
+		_grab_cd = maxf(0.0, _grab_cd - delta)
+	if _flash_left > 0.0:
+		_flash_left = maxf(0.0, _flash_left - delta)
+		if _flash_left <= 0.0:
+			_apply_state_color()
+
+	var to_player := Vector2(
+		player.global_position.x - global_position.x,
+		player.global_position.z - global_position.z,
+	)
+	var dist: float = to_player.length()
+	var dodging: bool = player.is_dodging()
+
+	var prev_state: StringName = state
+	if prev_state == EnemyAI.HUSK_GRAB:
+		_grab_t += delta
+
+	var next_state: StringName = EnemyAI.husk_next(prev_state, {
+		"hp": stats.hp,
+		"staggered": _stagger_left > 0.0,
+		"dist": dist,
+		"player_dodging": dodging,
+		"grab_ready": _grab_cd <= 0.0 and has_token,
+		"t": _grab_t,
+	})
+	if next_state != EnemyAI.HUSK_IDLE:
+		awake = true
+
+	if prev_state == EnemyAI.HUSK_GRAB and next_state != EnemyAI.HUSK_GRAB:
+		var completed: bool = (
+			next_state == EnemyAI.HUSK_CHASE
+			and not dodging
+			and _grab_t >= Tuning.HUSK_GRAB_TIME
+			and dist <= Tuning.HUSK_GRAB_RANGE * 1.5
+		)
+		_grab_t = 0.0
+		_grab_cd = _GRAB_COOLDOWN
+		if completed:
+			if forms != null:
+				var res: Dictionary = forms.resolve_incoming_attack(Tuning.HUSK_GRAB_DMG, false, self, player.sim_time)
+				if res.get("outcome", &"") == &"parry":
+					_stagger_left = maxf(_stagger_left, float(res.get("stagger", Tuning.MOON_GUARD_STAGGER_TIME)))
+					next_state = EnemyAI.HUSK_STAGGER
+				else:
+					var taken: float = float(res.get("damage_taken", 0.0))
+					if taken > 0.0:
+						player.stats.damage(taken)
+			else:
+				player.stats.damage(Tuning.HUSK_GRAB_DMG)
+	elif next_state == EnemyAI.HUSK_GRAB and prev_state != EnemyAI.HUSK_GRAB:
+		_grab_t = 0.0
+
+	state = next_state
+	if _flash_left <= 0.0 and prev_state != state:
+		_apply_state_color()
+
+	var move_xz := Vector2.ZERO
+	if state == EnemyAI.HUSK_CHASE and dist > 0.05:
+		var dir: Vector2 = to_player / dist
+		if has_token or dist > Tuning.HUSK_CIRCLE_MAX:
+			move_xz = dir * Tuning.HUSK_SPEED
+		else:
+			var strafe_sign: float = 1.0 if (get_instance_id() & 1) == 0 else -1.0
+			var orbit: Vector2 = Vector2(-dir.y, dir.x) * strafe_sign
+			if dist < Tuning.HUSK_CIRCLE_MIN:
+				orbit = (orbit - dir * 0.45).normalized()
+			move_xz = orbit * (Tuning.HUSK_SPEED * Tuning.HUSK_CIRCLE_SPEED_SCALE)
+		_face_dir(dir, delta)
+	elif state == EnemyAI.HUSK_GRAB and dist > 0.05:
+		var dir: Vector2 = to_player / dist
+		# Cling slightly faster than grabbed walk speed so only dodge, movement Forms, parry, or Flare break the hold.
+		if dist > _GRAB_CLING_DIST:
+			move_xz = dir * _GRAB_CLING_SPEED
+		_face_dir(dir, delta)
+
+	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * delta))
+	velocity.x = move_xz.x + _knockback.x
+	velocity.z = move_xz.y + _knockback.y
+	if not is_on_floor():
+		velocity.y -= Tuning.PLAYER_GRAVITY * delta
+	else:
+		velocity.y = 0.0
+	move_and_slide()
+
+
+func _face_dir(dir: Vector2, delta: float) -> void:
+	if _visual == null:
+		return
+	var target_yaw: float = atan2(-dir.x, -dir.y)
+	_visual.rotation.y = lerp_angle(_visual.rotation.y, target_yaw, 1.0 - exp(-10.0 * delta))
+
+
+func _flash(col: Color, duration: float) -> void:
+	_flash_left = duration
+	if _body_mat != null:
+		_body_mat.albedo_color = col
+		_body_mat.emission_enabled = true
+		_body_mat.emission = col
+		_body_mat.emission_energy_multiplier = 1.6
+
+
+func _apply_state_color() -> void:
+	if _body_mat == null:
+		return
+	if state == EnemyAI.HUSK_GRAB:
+		_body_mat.albedo_color = _GRAB_COLOR
+		_body_mat.emission_enabled = true
+		_body_mat.emission = _GRAB_COLOR
+		_body_mat.emission_energy_multiplier = 1.1
+	else:
+		_body_mat.albedo_color = _IDLE_COLOR
+		_body_mat.emission_enabled = false
+
+
+func _update_label() -> void:
+	if _label != null:
+		_label.text = "Husk %d" % [int(ceilf(stats.hp))]
+
+
+func _die() -> void:
+	state = EnemyAI.HUSK_DEAD
+	remove_from_group(&"combat_target")
+	remove_from_group(&"enemy")
+	collision_layer = 0
+	collision_mask = 0
+	queue_free()

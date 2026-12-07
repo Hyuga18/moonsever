@@ -4,6 +4,8 @@ extends RefCounted
 var hp: float
 var max_hp: float
 var spirit: float
+var infinite_spirit: bool = false
+var god_mode: bool = false
 
 
 func _init(
@@ -17,7 +19,11 @@ func _init(
 
 
 func spend(cost: float) -> bool:
-	if not is_finite(cost) or cost < 0.0 or not is_finite(spirit) or spirit < cost:
+	if not is_finite(cost) or cost < 0.0:
+		return false
+	if infinite_spirit:
+		return true
+	if not is_finite(spirit) or spirit < cost:
 		return false
 	spirit -= cost
 	return true
@@ -30,16 +36,19 @@ func gain_spirit(amount: float) -> void:
 
 
 func damage(amount: float) -> bool:
+	if god_mode:
+		return false
 	if is_finite(amount) and amount > 0.0 and is_finite(hp):
 		hp = maxf(0.0, hp - amount)
 	return not is_finite(hp) or hp <= 0.0
 
 
-static func is_resonance(t_since_swing: float, swing: float) -> bool:
+static func is_resonance(t_since_swing: float, swing: float, window_mult: float = 1.0) -> bool:
 	if not is_finite(t_since_swing) or not is_finite(swing) or swing <= 0.0:
 		return false
+	var mult: float = maxf(0.5, window_mult) if is_finite(window_mult) else 1.0
 	var start: float = swing * Tuning.RESONANCE_WINDOW_START
-	return t_since_swing >= start and t_since_swing <= start + Tuning.RESONANCE_WINDOW_LEN
+	return t_since_swing >= start and t_since_swing <= start + Tuning.RESONANCE_WINDOW_LEN * mult
 
 
 static func is_perfect_dodge(t_since_dodge: float) -> bool:
