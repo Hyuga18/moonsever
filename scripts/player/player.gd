@@ -29,6 +29,39 @@ func _ready() -> void:
 	collision_layer = Tuning.LAYER_PLAYER
 	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_ENEMY
 	add_to_group(&"player")
+	_apply_stylized_visuals()
+
+
+func _apply_stylized_visuals() -> void:
+	if visual == null:
+		return
+	CelMaterials.replace_with_model(
+		visual,
+		CelMaterials.MODEL_TOYA,
+		"ToyaModel",
+		["Body", "Head", "MoonCape"],
+		0.016,
+		true,
+		true,
+	)
+	var blade_node: MeshInstance3D = visual.get_node_or_null("Tsukikage") as MeshInstance3D
+	if blade_node != null:
+		var blade_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_TSUKIKAGE)
+		if blade_model != null:
+			blade_node.mesh = null
+			blade_node.position = Vector3(0.335, 0.87, -0.195)
+			blade_model.name = "TsukikageModel"
+			blade_node.add_child(blade_model)
+			CelMaterials.apply_to_tree(blade_model, 0.008, true, true)
+	var lantern_node: MeshInstance3D = visual.get_node_or_null("LanternHip") as MeshInstance3D
+	if lantern_node != null:
+		var lantern_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_LANTERN)
+		if lantern_model != null:
+			lantern_node.mesh = null
+			lantern_node.position = Vector3(-0.30, 0.86, -0.14)
+			lantern_model.name = "ShrineLanternModel"
+			lantern_node.add_child(lantern_model)
+			CelMaterials.apply_to_tree(lantern_model, 0.009, true, true)
 
 
 func _exit_tree() -> void:

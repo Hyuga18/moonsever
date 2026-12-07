@@ -11,6 +11,7 @@ signal sandbox_action_requested(action: StringName)
 const SANDBOX_ACTION_WAKE_MATRON: StringName = &"wake_matron"
 const SANDBOX_ACTION_SPAWN_HUSK: StringName = &"spawn_husk"
 const SANDBOX_ACTION_SPAWN_WAILER: StringName = &"spawn_wailer"
+const SANDBOX_ACTION_FILL_REALM: StringName = &"fill_realm"
 const SANDBOX_ACTION_RESET_RUN: StringName = &"reset_run"
 
 const _BG_DIM := Color(0.03, 0.045, 0.085, 0.78)
@@ -707,6 +708,7 @@ func _build_ui() -> void:
 
 	var quick_defs: Array[Array] = [
 		["Wake Matron Now", SANDBOX_ACTION_WAKE_MATRON],
+		["Fill Realm", SANDBOX_ACTION_FILL_REALM],
 		["Spawn Husk", SANDBOX_ACTION_SPAWN_HUSK],
 		["Spawn Wailer", SANDBOX_ACTION_SPAWN_WAILER],
 		["Reset Run", SANDBOX_ACTION_RESET_RUN],

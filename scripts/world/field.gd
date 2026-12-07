@@ -245,19 +245,28 @@ func _build_boss_square() -> void:
 	root.name = "BossSquare"
 	_generated_root.add_child(root)
 
-	var curb_mat := StandardMaterial3D.new()
-	curb_mat.albedo_color = Color(0.38, 0.40, 0.46, 1.0)
-	curb_mat.roughness = 0.9
+	var curb_mat: Material = CelMaterials.make_cel(Color(0.29, 0.31, 0.37, 1.0), Color.BLACK, 0.0, 0.0, false)
+	if curb_mat == null:
+		var cm := StandardMaterial3D.new()
+		cm.albedo_color = Color(0.38, 0.40, 0.46, 1.0)
+		cm.roughness = 0.9
+		curb_mat = cm
 
-	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.20, 0.16, 0.15, 1.0)
-	post_mat.roughness = 0.88
+	var post_mat: Material = CelMaterials.make_cel(Color(0.18, 0.14, 0.12, 1.0), Color.BLACK, 0.0, 0.016, true)
+	if post_mat == null:
+		var pm := StandardMaterial3D.new()
+		pm.albedo_color = Color(0.20, 0.16, 0.15, 1.0)
+		pm.roughness = 0.88
+		post_mat = pm
 
-	var mask_mat := StandardMaterial3D.new()
-	mask_mat.albedo_color = Color(0.88, 0.86, 0.82, 1.0)
-	mask_mat.emission_enabled = true
-	mask_mat.emission = Color(0.75, 0.72, 0.68, 1.0)
-	mask_mat.emission_energy_multiplier = 0.45
+	var mask_mat: Material = CelMaterials.make_cel(Color(0.86, 0.83, 0.76, 1.0), Color(0.75, 0.72, 0.68, 1.0), 0.35, 0.014, true)
+	if mask_mat == null:
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = Color(0.88, 0.86, 0.82, 1.0)
+		mm.emission_enabled = true
+		mm.emission = Color(0.75, 0.72, 0.68, 1.0)
+		mm.emission_energy_multiplier = 0.45
+		mask_mat = mm
 
 	var ring_count: int = 16
 	for i: int in range(ring_count):
@@ -275,7 +284,10 @@ func _build_boss_square() -> void:
 		curb.material_override = curb_mat
 		root.add_child(curb)
 
-		if i % 2 == 0:
+		if i == 4 or i == 12:
+			var gate_name: String = "ToriiGateSouth" if i == 4 else "ToriiGateNorth"
+			_add_torii_gate(root, gate_name, Vector3(0.0, 0.0, sin(angle) * (BOSS_SQUARE_RADIUS + 0.9)), 0.0 if i == 4 else PI)
+		elif i % 2 == 0:
 			var lantern_pos := Vector3(cos(angle) * (BOSS_SQUARE_RADIUS + 0.9), 0.0, sin(angle) * (BOSS_SQUARE_RADIUS + 0.9))
 			breakables.add_prop(Breakables.KIND_STONE_LANTERN, lantern_pos, rot_y)
 		else:
@@ -319,19 +331,51 @@ func _build_boss_square() -> void:
 			root.add_child(post_body)
 
 
+func _add_torii_gate(parent: Node3D, gate_name: String, pos: Vector3, rot_y: float) -> void:
+	var gate_body := StaticBody3D.new()
+	gate_body.name = gate_name
+	gate_body.collision_layer = Tuning.LAYER_WORLD
+	gate_body.collision_mask = 0
+	gate_body.position = pos
+	gate_body.rotation.y = rot_y
+	for sx: float in [-1.0, 1.0]:
+		var p_col := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.36
+		cyl.height = 5.2
+		p_col.shape = cyl
+		p_col.position = Vector3(sx * 2.65, 2.6, 0.0)
+		gate_body.add_child(p_col)
+	var model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_TORII)
+	if model != null:
+		model.name = "ToriiModel"
+		gate_body.add_child(model)
+		CelMaterials.apply_to_tree(model, 0.020, true, true)
+	parent.add_child(gate_body)
+	for sx: float in [-1.0, 1.0]:
+		var l_pos: Vector3 = pos + Vector3(sx * 4.2, 0.0, 0.0)
+		breakables.add_prop(Breakables.KIND_STONE_LANTERN, Vector3(l_pos.x, height_at(l_pos.x, l_pos.z), l_pos.z), rot_y)
+
+
 func _build_ruin_island() -> void:
 	var root := Node3D.new()
 	root.name = "RuinIsland"
 	root.position = Vector3(RUIN_CENTER.x, 0.0, RUIN_CENTER.y)
 	_generated_root.add_child(root)
 
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color(0.25, 0.23, 0.22, 1.0)
-	wall_mat.roughness = 0.92
+	var wall_mat: Material = CelMaterials.make_cel(Color(0.24, 0.21, 0.19, 1.0), Color.BLACK, 0.0, 0.016, true)
+	if wall_mat == null:
+		var wm := StandardMaterial3D.new()
+		wm.albedo_color = Color(0.25, 0.23, 0.22, 1.0)
+		wm.roughness = 0.92
+		wall_mat = wm
 
-	var beam_mat := StandardMaterial3D.new()
-	beam_mat.albedo_color = Color(0.18, 0.14, 0.12, 1.0)
-	beam_mat.roughness = 0.88
+	var beam_mat: Material = CelMaterials.make_cel(Color(0.17, 0.13, 0.10, 1.0), Color.BLACK, 0.0, 0.014, true)
+	if beam_mat == null:
+		var bm_std := StandardMaterial3D.new()
+		bm_std.albedo_color = Color(0.18, 0.14, 0.12, 1.0)
+		bm_std.roughness = 0.88
+		beam_mat = bm_std
 
 	var walls := StaticBody3D.new()
 	walls.name = "FarmhouseWalls"

@@ -13,6 +13,7 @@ const _CUE_PATHS: Dictionary = {
 	&"eclipse": "res://assets/sfx/eclipse.wav",
 	&"resonance": "res://assets/sfx/resonance.wav",
 	&"wailer_windup": "res://assets/sfx/wailer_windup.wav",
+	&"realm_open": "res://assets/sfx/realm_open.wav",
 }
 
 var muted: bool = false

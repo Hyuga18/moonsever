@@ -75,14 +75,21 @@ func add_prop(kind: StringName, pos: Vector3, rot_y: float = 0.0) -> StaticBody3
 	body.add_child(col)
 
 	var pieces: Array[Dictionary] = spec["pieces"] as Array[Dictionary]
-	for p: Dictionary in pieces:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = p["size"] as Vector3
-		mi.mesh = bm
-		mi.position = p["offset"] as Vector3
-		mi.material_override = _materials[p["mat"]] as Material
-		body.add_child(mi)
+	var model_path: String = String(spec.get("model", ""))
+	var model: Node3D = CelMaterials.load_model(model_path) if not model_path.is_empty() else null
+	if model != null:
+		model.name = "PropModel"
+		body.add_child(model)
+		CelMaterials.apply_to_tree(model, 0.015, true, true)
+	else:
+		for p: Dictionary in pieces:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = p["size"] as Vector3
+			mi.mesh = bm
+			mi.position = p["offset"] as Vector3
+			mi.material_override = _materials[p["mat"]] as Material
+			body.add_child(mi)
 
 	add_child(body)
 	_props.append({
@@ -179,6 +186,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 			{"offset": Vector3(0.0, 1.88, 0.0), "size": Vector3(0.88, 0.28, 0.88), "mat": &"stone"},
 		]
 		return {
+			"model": CelMaterials.MODEL_STONE_LANTERN,
 			"collider_size": Vector3(0.88, 2.0, 0.88),
 			"collider_offset": Vector3(0.0, 1.0, 0.0),
 			"radius": 0.65,
@@ -192,6 +200,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 			{"offset": Vector3(0.0, 0.6, 0.0), "size": Vector3(1.42, 1.0, 0.08), "mat": &"paper"},
 		]
 		return {
+			"model": CelMaterials.MODEL_PAPER_DOOR,
 			"collider_size": Vector3(1.75, 2.4, 0.22),
 			"collider_offset": Vector3(0.0, 1.2, 0.0),
 			"radius": 1.0,
@@ -205,6 +214,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 		{"offset": Vector3(0.0, 0.36, 0.0), "size": Vector3(2.4, 0.16, 0.12), "mat": &"wood"},
 	]
 	return {
+		"model": CelMaterials.MODEL_FENCE,
 		"collider_size": Vector3(2.5, 1.15, 0.3),
 		"collider_offset": Vector3(0.0, 0.575, 0.0),
 		"radius": 1.25,
@@ -215,24 +225,36 @@ func _prop_spec(kind: StringName) -> Dictionary:
 func _ensure_materials() -> void:
 	if not _materials.is_empty():
 		return
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.28, 0.21, 0.16, 1.0)
-	wood.roughness = 0.88
+	var wood: Material = CelMaterials.make_cel(Color(0.29, 0.23, 0.16, 1.0), Color.BLACK, 0.0, 0.012, true)
+	if wood == null:
+		var wood_std := StandardMaterial3D.new()
+		wood_std.albedo_color = Color(0.28, 0.21, 0.16, 1.0)
+		wood_std.roughness = 0.88
+		wood = wood_std
 	_materials[&"wood"] = wood
 
-	var stone := StandardMaterial3D.new()
-	stone.albedo_color = Color(0.36, 0.39, 0.44, 1.0)
-	stone.roughness = 0.92
+	var stone: Material = CelMaterials.make_cel(Color(0.23, 0.24, 0.29, 1.0), Color.BLACK, 0.0, 0.012, true)
+	if stone == null:
+		var stone_std := StandardMaterial3D.new()
+		stone_std.albedo_color = Color(0.36, 0.39, 0.44, 1.0)
+		stone_std.roughness = 0.92
+		stone = stone_std
 	_materials[&"stone"] = stone
 
-	var paper := StandardMaterial3D.new()
-	paper.albedo_color = Color(0.84, 0.81, 0.74, 1.0)
-	paper.roughness = 0.78
+	var paper: Material = CelMaterials.make_cel(Color(0.84, 0.81, 0.74, 1.0), Color(0.84, 0.81, 0.74, 1.0), 0.12, 0.01, false)
+	if paper == null:
+		var paper_std := StandardMaterial3D.new()
+		paper_std.albedo_color = Color(0.84, 0.81, 0.74, 1.0)
+		paper_std.roughness = 0.78
+		paper = paper_std
 	_materials[&"paper"] = paper
 
-	var glow := StandardMaterial3D.new()
-	glow.albedo_color = Color(0.95, 0.68, 0.32, 1.0)
-	glow.emission_enabled = true
-	glow.emission = Color(0.95, 0.64, 0.24, 1.0)
-	glow.emission_energy_multiplier = 1.6
+	var glow: Material = CelMaterials.make_cel(Color(1.0, 0.89, 0.62, 1.0), Color(1.0, 0.68, 0.26, 1.0), 1.9, 0.0, false)
+	if glow == null:
+		var glow_std := StandardMaterial3D.new()
+		glow_std.albedo_color = Color(0.95, 0.68, 0.32, 1.0)
+		glow_std.emission_enabled = true
+		glow_std.emission = Color(0.95, 0.64, 0.24, 1.0)
+		glow_std.emission_energy_multiplier = 1.6
+		glow = glow_std
 	_materials[&"glow"] = glow

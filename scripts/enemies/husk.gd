@@ -20,7 +20,9 @@ var _stagger_left: float = 0.0
 var _flash_left: float = 0.0
 var _hitstop_left: float = 0.0
 var _knockback: Vector2 = Vector2.ZERO
+var _vy: float = 0.0
 var _body_mat: StandardMaterial3D
+var _cel_mats: Array[ShaderMaterial] = []
 
 @onready var _visual: Node3D = $Visual
 @onready var _body_mesh: MeshInstance3D = $Visual/Body
@@ -32,7 +34,9 @@ func _ready() -> void:
 	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_PLAYER | Tuning.LAYER_ENEMY
 	add_to_group(&"combat_target")
 	add_to_group(&"enemy")
-	if _body_mesh != null:
+	if _visual != null:
+		_cel_mats = CelMaterials.replace_with_model(_visual, CelMaterials.MODEL_HUSK, "HuskModel", [], 0.020, true, false)
+	if _cel_mats.is_empty() and _body_mesh != null:
 		_body_mat = StandardMaterial3D.new()
 		_body_mat.albedo_color = _IDLE_COLOR
 		_body_mat.roughness = 0.88
@@ -104,19 +108,22 @@ func apply_flare(push: Vector2, blind: float) -> void:
 	_flash(_GOLD_FLASH, 0.25)
 
 
-func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_token: bool = true) -> void:
+func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_token: bool = true, time_scale: float = 1.0) -> void:
 	if is_dead() or not is_instance_valid(player):
 		return
 	if _hitstop_left > 0.0:
 		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
 		return
 
+	var ts: float = clampf(time_scale, 0.05, 4.0) if is_finite(time_scale) else 1.0
+	var eff_dt: float = delta * ts
+
 	if _stagger_left > 0.0:
-		_stagger_left = maxf(0.0, _stagger_left - delta)
+		_stagger_left = maxf(0.0, _stagger_left - eff_dt)
 	if _grab_cd > 0.0:
-		_grab_cd = maxf(0.0, _grab_cd - delta)
+		_grab_cd = maxf(0.0, _grab_cd - eff_dt)
 	if _flash_left > 0.0:
-		_flash_left = maxf(0.0, _flash_left - delta)
+		_flash_left = maxf(0.0, _flash_left - eff_dt)
 		if _flash_left <= 0.0:
 			_apply_state_color()
 
@@ -129,7 +136,7 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_toke
 
 	var prev_state: StringName = state
 	if prev_state == EnemyAI.HUSK_GRAB:
-		_grab_t += delta
+		_grab_t += eff_dt
 
 	var next_state: StringName = EnemyAI.husk_next(prev_state, {
 		"hp": stats.hp,
@@ -181,22 +188,22 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_toke
 			if dist < Tuning.HUSK_CIRCLE_MIN:
 				orbit = (orbit - dir * 0.45).normalized()
 			move_xz = orbit * (Tuning.HUSK_SPEED * Tuning.HUSK_CIRCLE_SPEED_SCALE)
-		_face_dir(dir, delta)
+		_face_dir(dir, eff_dt)
 	elif state == EnemyAI.HUSK_GRAB and dist > 0.05:
 		var dir: Vector2 = to_player / dist
 		# Cling slightly faster than grabbed walk speed so only dodge, movement Forms, parry, or Flare break the hold.
 		if dist > _GRAB_CLING_DIST:
 			move_xz = dir * _GRAB_CLING_SPEED
-		_face_dir(dir, delta)
+		_face_dir(dir, eff_dt)
 
-	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * delta))
-	velocity.x = move_xz.x + _knockback.x
-	velocity.z = move_xz.y + _knockback.y
+	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * eff_dt))
 	if not is_on_floor():
-		velocity.y -= Tuning.PLAYER_GRAVITY * delta
+		_vy -= Tuning.PLAYER_GRAVITY * eff_dt
 	else:
-		velocity.y = 0.0
+		_vy = 0.0
+	velocity = Vector3((move_xz.x + _knockback.x) * ts, _vy * ts, (move_xz.y + _knockback.y) * ts)
 	move_and_slide()
+	_vy = 0.0 if is_on_floor() else (velocity.y / ts)
 
 
 func _face_dir(dir: Vector2, delta: float) -> void:
@@ -208,7 +215,9 @@ func _face_dir(dir: Vector2, delta: float) -> void:
 
 func _flash(col: Color, duration: float) -> void:
 	_flash_left = duration
-	if _body_mat != null:
+	if not _cel_mats.is_empty():
+		CelMaterials.set_flash(_cel_mats, col, 0.92, 1.8)
+	elif _body_mat != null:
 		_body_mat.albedo_color = col
 		_body_mat.emission_enabled = true
 		_body_mat.emission = col
@@ -216,6 +225,12 @@ func _flash(col: Color, duration: float) -> void:
 
 
 func _apply_state_color() -> void:
+	if not _cel_mats.is_empty():
+		if state == EnemyAI.HUSK_GRAB:
+			CelMaterials.set_flash(_cel_mats, _GRAB_COLOR, 0.55, 1.1)
+		else:
+			CelMaterials.clear_flash(_cel_mats)
+		return
 	if _body_mat == null:
 		return
 	if state == EnemyAI.HUSK_GRAB:
