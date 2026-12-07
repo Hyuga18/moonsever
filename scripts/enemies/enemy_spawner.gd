@@ -64,11 +64,7 @@ func spawn_nest(center: Vector2) -> void:
 		var angle: float = float(j) * TAU / float(maxi(1, total_w)) + 0.78
 		var wx: float = center.x + cos(angle) * 5.2
 		var wz: float = center.y + sin(angle) * 5.2
-		var wailer: WailerEnemy = _WailerScene.instantiate() as WailerEnemy
-		wailer.position = Vector3(wx, YugureField.height_at(wx, wz) + 0.05, wz)
-		add_child(wailer)
-		_wailers.append(wailer)
-		nest_wailers.append(wailer)
+		nest_wailers.append(spawn_wailer_at(Vector2(wx, wz), false))
 
 	_nests.append({
 		"center": center,
@@ -90,6 +86,16 @@ func spawn_husk_at(pos: Vector2, start_awake: bool = true, is_summoned: bool = f
 	if is_summoned:
 		_summoned_husks.append(husk)
 	return husk
+
+
+func spawn_wailer_at(pos: Vector2, start_awake: bool = true) -> WailerEnemy:
+	var wailer: WailerEnemy = _WailerScene.instantiate() as WailerEnemy
+	wailer.position = Vector3(pos.x, YugureField.height_at(pos.x, pos.y) + 0.05, pos.y)
+	add_child(wailer)
+	if start_awake:
+		wailer.wake()
+	_wailers.append(wailer)
+	return wailer
 
 
 func summoned_husk_count() -> int:

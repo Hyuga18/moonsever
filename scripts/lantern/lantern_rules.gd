@@ -2,6 +2,7 @@ class_name LanternRules
 extends RefCounted
 
 var charges: int
+var infinite_charges: bool = false
 
 
 func _init(p_charges: int = Tuning.LANTERN_FLARE_CHARGES) -> void:
@@ -23,7 +24,11 @@ static func light_mult_3d(player_pos: Vector3, point: Vector3) -> float:
 
 
 func flare(now: float = 0.0) -> bool:
-	if not is_finite(now) or charges <= 0:
+	if not is_finite(now):
+		return false
+	if infinite_charges:
+		return true
+	if charges <= 0:
 		return false
 	charges -= 1
 	return true

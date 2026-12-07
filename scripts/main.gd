@@ -9,12 +9,19 @@ extends Node3D
 @onready var _matron: MatronBoss = $Matron
 
 const _INITIAL_RUN_SEED: int = 104729
+const _SANDBOX_HUSK_DIST: float = 6.0
+const _SANDBOX_WAILER_DIST: float = 7.0
+const _SANDBOX_SPAWN_MARGIN: float = 4.0
+const _SANDBOX_MIN_CLEARANCE: float = 2.5
+const _SANDBOX_LATERAL_OFFSETS: Array[float] = [0.0, -2.2, 2.2, -3.8, 3.8]
 
 var night: NightState = NightState.new()
+var sandbox: SandboxState = SandboxState.new()
 var run_seed: int = _INITIAL_RUN_SEED
 
 var _forms: FormRunner
 var _lantern: LanternController
+var _sandbox_spawn_seq: int = 0
 
 
 func _ready() -> void:
@@ -33,6 +40,10 @@ func _ready() -> void:
 
 	if _controls_menu != null:
 		_controls_menu.setup(bindings)
+		_controls_menu.sandbox_flag_toggled.connect(_on_sandbox_flag_toggled)
+		_controls_menu.sandbox_all_toggled.connect(_on_sandbox_all_toggled)
+		_controls_menu.sandbox_action_requested.connect(_on_sandbox_action_requested)
+		_controls_menu.menu_closed.connect(_on_menu_closed)
 		if _hud != null:
 			_controls_menu.bindings_changed.connect(_hud.update_bindings)
 
@@ -48,6 +59,7 @@ func _ready() -> void:
 
 func start_run(seed_value: int) -> void:
 	run_seed = seed_value
+	_sandbox_spawn_seq = 0
 	night.reset()
 	get_tree().paused = false
 	BindingsStore.release_all_actions()
@@ -81,7 +93,7 @@ func start_run(seed_value: int) -> void:
 
 	if _sky_controller != null:
 		_sky_controller.set_night_time(0.0)
-	_sync_hud(0.0)
+	_apply_sandbox_state(true)
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -96,7 +108,7 @@ func _physics_process(delta: float) -> void:
 	if night.boss_awake and not was_awake and _matron != null and not _matron.is_awake() and not _matron.is_defeated():
 		_matron.wake()
 
-	var player_dead: bool = _player != null and _player.stats.hp <= 0.0
+	var player_dead: bool = _player != null and not _player.stats.god_mode and _player.stats.hp <= 0.0
 	var boss_defeated: bool = _matron != null and _matron.is_defeated()
 	var prev_outcome: StringName = night.outcome
 	night.resolve(player_dead, boss_defeated)
@@ -130,6 +142,106 @@ func _on_retry_requested() -> void:
 	if next_seed == run_seed:
 		next_seed += 1
 	start_run(next_seed)
+
+
+func _on_menu_closed() -> void:
+	_sandbox_spawn_seq = 0
+
+
+func _apply_sandbox_state(refill_active: bool) -> void:
+	var stats: CombatStats = _player.stats if _player != null else null
+	var arsenal: Arsenal = _forms.arsenal if _forms != null else null
+	var rules: LanternRules = _lantern.rules if _lantern != null else null
+	sandbox.apply_to(stats, arsenal, rules, night)
+	if _player != null:
+		_player.allow_dodge_cancel = sandbox.zero_cooldowns
+	if refill_active:
+		for key: StringName in SandboxState.KEYS:
+			if sandbox.get_flag(key):
+				_refill_sandbox_resource(key)
+	if _controls_menu != null:
+		_controls_menu.sync_sandbox(sandbox.to_dict())
+	_sync_hud(0.0)
+
+
+func _refill_sandbox_resource(key: StringName) -> void:
+	if night.outcome != NightState.OUTCOME_RUNNING:
+		return
+	if key == SandboxState.KEY_UNLIMITED_SPIRIT and _player != null:
+		_player.stats.spirit = Tuning.SPIRIT_MAX
+	elif key == SandboxState.KEY_GOD_MODE and _player != null:
+		_player.stats.hp = _player.stats.max_hp
+	elif key == SandboxState.KEY_UNLIMITED_FLARE and _lantern != null:
+		_lantern.rules.charges = Tuning.LANTERN_FLARE_CHARGES
+
+
+func _on_sandbox_flag_toggled(key: StringName, enabled: bool) -> void:
+	if not sandbox.set_flag(key, enabled):
+		return
+	if enabled:
+		_refill_sandbox_resource(key)
+	_apply_sandbox_state(false)
+	if _controls_menu != null:
+		_controls_menu.set_sandbox_status("%s: %s." % [
+			SandboxState.display_label(key),
+			"ON" if enabled else "OFF",
+		])
+
+
+func _on_sandbox_all_toggled(enabled: bool) -> void:
+	sandbox.set_all(enabled)
+	_apply_sandbox_state(enabled)
+	if _controls_menu != null:
+		_controls_menu.set_sandbox_status("All sandbox toggles ON." if enabled else "All sandbox toggles OFF.")
+
+
+func _on_sandbox_action_requested(action: StringName) -> void:
+	if action == ControlsMenu.SANDBOX_ACTION_RESET_RUN:
+		_on_retry_requested()
+		return
+	if night.outcome != NightState.OUTCOME_RUNNING:
+		return
+	match action:
+		ControlsMenu.SANDBOX_ACTION_WAKE_MATRON:
+			if _matron == null:
+				return
+			if _matron.is_defeated():
+				if _controls_menu != null:
+					_controls_menu.set_sandbox_status("Matron defeated. Reset run first.")
+			elif _matron.is_awake():
+				if _controls_menu != null:
+					_controls_menu.set_sandbox_status("Matron is already awake.")
+			else:
+				_matron.wake()
+				_sync_hud(0.0)
+				if _controls_menu != null:
+					_controls_menu.set_sandbox_status("Matron awakened.")
+		ControlsMenu.SANDBOX_ACTION_SPAWN_HUSK:
+			if _enemy_spawner != null and _player != null:
+				_enemy_spawner.spawn_husk_at(_sandbox_spawn_point(_SANDBOX_HUSK_DIST), true, false)
+				if _controls_menu != null:
+					_controls_menu.set_sandbox_status("Spawned awake Husk.")
+		ControlsMenu.SANDBOX_ACTION_SPAWN_WAILER:
+			if _enemy_spawner != null and _player != null:
+				_enemy_spawner.spawn_wailer_at(_sandbox_spawn_point(_SANDBOX_WAILER_DIST), true)
+				if _controls_menu != null:
+					_controls_menu.set_sandbox_status("Spawned awake Wailer.")
+
+
+func _sandbox_spawn_point(dist: float) -> Vector2:
+	var dir: Vector2 = _player.facing.normalized() if _player.facing.length_squared() > 0.0001 else Vector2(0.0, -1.0)
+	var right := Vector2(-dir.y, dir.x)
+	var lateral: float = _SANDBOX_LATERAL_OFFSETS[_sandbox_spawn_seq % _SANDBOX_LATERAL_OFFSETS.size()]
+	var radial_bump: float = float(_sandbox_spawn_seq / _SANDBOX_LATERAL_OFFSETS.size()) * 1.8
+	_sandbox_spawn_seq += 1
+	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
+	var limit: float = YugureField.FIELD_HALF - _SANDBOX_SPAWN_MARGIN
+	var candidate: Vector2 = player_xz + dir * (dist + radial_bump) + right * lateral
+	var clamped := Vector2(clampf(candidate.x, -limit, limit), clampf(candidate.y, -limit, limit))
+	if clamped.distance_to(player_xz) < _SANDBOX_MIN_CLEARANCE:
+		var flipped: Vector2 = player_xz - dir * (dist + radial_bump) + right * lateral
+		clamped = Vector2(clampf(flipped.x, -limit, limit), clampf(flipped.y, -limit, limit))
+	return clamped
 
 
 func _present_end_screen() -> void:
@@ -174,6 +286,8 @@ func _sync_hud(delta: float) -> void:
 		"flare_charges": _lantern.rules.charges if _lantern != null else 0,
 		"flare_max": Tuning.LANTERN_FLARE_CHARGES,
 		"night_t": night.t,
+		"clock_frozen": night.clock_frozen,
+		"sandbox_active": sandbox.is_any_active(),
 		"boss_awake": night.boss_awake,
 		"boss_phase": _matron.brain.phase if _matron != null else MatronBrain.PHASE_ASLEEP,
 		"boss_masks": _matron.brain.masks if _matron != null else [],

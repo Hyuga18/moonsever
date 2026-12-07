@@ -188,7 +188,7 @@ func _handle_form1(now: float) -> void:
 		return
 
 	var since_last: float = now - _last_swing_start
-	if _last_swing_duration > 0.0 and since_last < _last_swing_duration * 0.55:
+	if not arsenal.zero_cooldowns and _last_swing_duration > 0.0 and since_last < _last_swing_duration * 0.55:
 		return
 
 	var is_ember: bool = arsenal.active == Arsenal.STYLE_EMBER
@@ -292,7 +292,7 @@ func _handle_form2(delta: float, now: float) -> void:
 		if not _charging_orb:
 			if arsenal.cooldown_left(2, now) > 0.0:
 				return
-			if _player.stats.spirit < Tuning.EMBER_F2_COST:
+			if not _player.stats.infinite_spirit and _player.stats.spirit < Tuning.EMBER_F2_COST:
 				if Input.is_action_just_pressed(InputActions.FORM2):
 					spirit_refused.emit()
 				return
