@@ -145,6 +145,7 @@ func test_husk_attack_tokens_cap_at_two_preserve_holders_and_promote_nearest() -
 
 func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 	main._settings_path = _TEST_SETTINGS_PATH

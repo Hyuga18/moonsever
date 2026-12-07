@@ -107,6 +107,7 @@ func test_hud_updates_live_keybinds_spirit_flash_and_end_screens() -> void:
 func test_main_scene_win_lose_and_retry_rotates_seed_and_locks_pause() -> void:
 	var MainScene: PackedScene = load("res://scenes/main.tscn") as PackedScene
 	var main: Node3D = MainScene.instantiate()
+	main.progress_path = ""
 	add_child_autofree(main)
 	var first_seed: int = main.run_seed
 	var player: PlayerController = main.get_node("Player") as PlayerController

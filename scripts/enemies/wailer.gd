@@ -1,6 +1,8 @@
 class_name WailerEnemy
 extends CharacterBody3D
 
+signal defeated(actor: Node3D)
+
 const _IDLE_COLOR := Color(0.09, 0.10, 0.19, 1.0)
 const _EMBER_FLASH := Color(0.96, 0.45, 0.16, 1.0)
 const _MOON_FLASH := Color(0.58, 0.78, 1.0, 1.0)
@@ -14,6 +16,7 @@ var state: StringName = EnemyAI.WAILER_IDLE
 var awake: bool = false
 
 var _cast_t: float = 0.0
+var _dead: bool = false
 var _cd_left: float = 0.0
 var _blind_left: float = 0.0
 var _flash_left: float = 0.0
@@ -274,6 +277,9 @@ func _update_label() -> void:
 
 
 func _die() -> void:
+	if _dead:
+		return
+	_dead = true
 	state = EnemyAI.WAILER_DEAD
 	if _nav_agent != null:
 		_nav_agent.disable()
@@ -283,4 +289,5 @@ func _die() -> void:
 	remove_from_group(&"enemy")
 	collision_layer = 0
 	collision_mask = 0
+	defeated.emit(self)
 	queue_free()

@@ -357,6 +357,7 @@ func test_navigation_server_bakes_cleanly_and_routes_enemies_around_solid_ruin_w
 
 func test_full_320m_region_traversal_and_combat_hold_60fps_cpu_budget() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().physics_frame
 	await get_tree().physics_frame

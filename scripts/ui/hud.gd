@@ -2,6 +2,7 @@ class_name HudOverlay
 extends CanvasLayer
 
 signal retry_requested()
+signal return_to_hub_requested()
 
 const WIN_TITLE: String = "Dawn breaks - Yūgure rests"
 const LOSE_TITLE: String = "The light went out"
@@ -132,6 +133,8 @@ var _clock_label: Label
 var _phase_label: Label
 var _blight_label: Label
 var _dawn_label: Label
+var _embers_label: Label
+var _blood_moon_label: Label
 var _sandbox_badge: PanelContainer
 var _boss_panel: PanelContainer
 var _boss_phase_label: Label
@@ -178,6 +181,7 @@ var _end_panel: PanelContainer
 var _end_title: Label
 var _end_summary: Label
 var _retry_btn: Button
+var _hub_btn: Button
 var _end_tween: Tween = null
 
 var _spirit_flash_left: float = 0.0
@@ -192,6 +196,8 @@ var _last_oil_key: String = ""
 var _last_blight_key: String = ""
 var _last_dawn_key: String = ""
 var _last_interact_key: String = ""
+var _last_embers_key: String = ""
+var _last_bm_key: String = ""
 
 
 func _ready() -> void:
@@ -291,6 +297,14 @@ func get_dawn_status_text() -> String:
 	return _dawn_label.text if _dawn_label != null else ""
 
 
+func get_blood_moon_text() -> String:
+	return _blood_moon_label.text if (_blood_moon_label != null and _blood_moon_label.visible) else ""
+
+
+func trigger_return_to_hub() -> void:
+	return_to_hub_requested.emit()
+
+
 func get_outcome_title() -> String:
 	return _end_title.text if _end_title != null else ""
 
@@ -299,17 +313,29 @@ func trigger_retry() -> void:
 	retry_requested.emit()
 
 
-func show_outcome(outcome: StringName, survived_seconds: float, broken_masks: int) -> void:
+func show_outcome(
+	outcome: StringName,
+	survived_seconds: float,
+	broken_masks: int,
+	embers_earned: int = 0,
+	total_embers: int = 0,
+	bm_unlocked_msg: String = "",
+) -> void:
 	if _end_overlay == null:
 		return
 	var won: bool = (outcome == NightState.OUTCOME_WON)
 	_end_title.text = WIN_TITLE if won else LOSE_TITLE
 	_end_title.add_theme_color_override("font_color", _AMBER if won else _TEXT_PRIMARY)
-	_end_summary.text = "Night time %s  |  Masks broken %d / %d" % [
+	var summary: String = "Night time %s  |  Masks broken %d / %d" % [
 		NightState.format_seconds(survived_seconds),
 		broken_masks,
 		Tuning.MATRON_MASKS,
 	]
+	if embers_earned > 0 or total_embers > 0:
+		summary += "\nEmbers earned +%d  |  Total Embers %d" % [embers_earned, total_embers]
+	if not bm_unlocked_msg.is_empty():
+		summary += "\n%s" % bm_unlocked_msg
+	_end_summary.text = summary
 	_end_overlay.visible = true
 	if _clash_panel != null:
 		_clash_panel.visible = false
@@ -519,6 +545,23 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 				_dawn_label.text = "Dawn +%d%%" % dawn_pct
 				_dawn_label.add_theme_color_override("font_color", _AMBER if dawn_pct >= 15 else _TEXT_MUTED)
 
+	if _embers_label != null:
+		var r_emb: int = int(state.get("run_embers", 0))
+		var t_emb: int = int(state.get("total_embers", 0))
+		var e_key: String = "%d:%d" % [r_emb, t_emb]
+		if e_key != _last_embers_key:
+			_last_embers_key = e_key
+			_embers_label.text = "Embers +%d (%d)" % [r_emb, t_emb]
+
+	if _blood_moon_label != null:
+		var bm_lv: int = int(state.get("blood_moon_level", 0))
+		var bm_key: String = str(bm_lv)
+		if bm_key != _last_bm_key:
+			_last_bm_key = bm_key
+			_blood_moon_label.visible = bm_lv > 0
+			if bm_lv > 0:
+				_blood_moon_label.text = BloodMoonRules.level_label(bm_lv)
+
 	var show_boss: bool = boss_awake and boss_phase != MatronBrain.PHASE_DEFEATED and boss_phase != MatronBrain.PHASE_ASLEEP
 	_boss_panel.visible = show_boss
 	if show_boss:
@@ -674,9 +717,10 @@ func _build_ui() -> void:
 	top_box.anchor_left = 0.5
 	top_box.anchor_right = 0.5
 	top_box.anchor_top = 0.0
-	top_box.offset_left = -250.0
-	top_box.offset_right = 250.0
+	top_box.offset_left = -260.0
+	top_box.offset_right = 260.0
 	top_box.offset_top = 18.0
+	top_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	top_box.add_theme_constant_override("separation", 10)
 	top_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -735,6 +779,18 @@ func _build_ui() -> void:
 	sb_lbl.add_theme_color_override("font_color", _AMBER)
 	_sandbox_badge.add_child(sb_lbl)
 
+	_blood_moon_label = Label.new()
+	_blood_moon_label.visible = false
+	_blood_moon_label.add_theme_font_size_override("font_size", 12)
+	_blood_moon_label.add_theme_color_override("font_color", _REFUSE_COLOR)
+	clock_row.add_child(_blood_moon_label)
+
+	_embers_label = Label.new()
+	_embers_label.text = "Embers +0 (0)"
+	_embers_label.add_theme_font_size_override("font_size", 12)
+	_embers_label.add_theme_color_override("font_color", _AMBER)
+	clock_row.add_child(_embers_label)
+
 	var pressure_row := HBoxContainer.new()
 	pressure_row.add_theme_constant_override("separation", 14)
 	pressure_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -752,7 +808,12 @@ func _build_ui() -> void:
 	_dawn_label.add_theme_color_override("font_color", _TEXT_MUTED)
 	pressure_row.add_child(_dawn_label)
 
+	var boss_wrap := CenterContainer.new()
+	boss_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_box.add_child(boss_wrap)
+
 	_boss_panel = PanelContainer.new()
+	_boss_panel.custom_minimum_size = Vector2(500, 0)
 	_boss_panel.visible = false
 	var bp_style: StyleBoxFlat = _make_box(_SURFACE_BG, _SURFACE_BORDER, 1, 12)
 	bp_style.content_margin_left = 18
@@ -761,7 +822,7 @@ func _build_ui() -> void:
 	bp_style.content_margin_bottom = 12
 	_boss_panel.add_theme_stylebox_override("panel", bp_style)
 	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_box.add_child(_boss_panel)
+	boss_wrap.add_child(_boss_panel)
 
 	var boss_col := VBoxContainer.new()
 	boss_col.add_theme_constant_override("separation", 7)
@@ -1128,12 +1189,14 @@ func _build_ui() -> void:
 	_end_summary.add_theme_color_override("font_color", _TEXT_MUTED)
 	end_col.add_child(_end_summary)
 
-	var btn_wrap := CenterContainer.new()
+	var btn_wrap := HBoxContainer.new()
+	btn_wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_wrap.add_theme_constant_override("separation", 12)
 	end_col.add_child(btn_wrap)
 
 	_retry_btn = Button.new()
 	_retry_btn.text = "Try again"
-	_retry_btn.custom_minimum_size = Vector2(180, 44)
+	_retry_btn.custom_minimum_size = Vector2(160, 44)
 	_retry_btn.add_theme_font_size_override("font_size", 15)
 	_retry_btn.add_theme_color_override("font_color", _TEXT_PRIMARY)
 	_retry_btn.add_theme_color_override("font_hover_color", _TEXT_PRIMARY)
@@ -1147,3 +1210,18 @@ func _build_ui() -> void:
 	_retry_btn.add_theme_stylebox_override("focus", btn_hov)
 	_retry_btn.pressed.connect(trigger_retry)
 	btn_wrap.add_child(_retry_btn)
+
+	_hub_btn = Button.new()
+	_hub_btn.text = "Return to Hinomori"
+	_hub_btn.custom_minimum_size = Vector2(180, 44)
+	_hub_btn.add_theme_font_size_override("font_size", 15)
+	_hub_btn.add_theme_color_override("font_color", _TEXT_PRIMARY)
+	_hub_btn.add_theme_color_override("font_hover_color", _TEXT_PRIMARY)
+	_hub_btn.add_theme_color_override("font_focus_color", _TEXT_PRIMARY)
+	var h_norm: StyleBoxFlat = _make_box(Color(0.10, 0.14, 0.24, 1.0), _SURFACE_BORDER, 1, 8)
+	_hub_btn.add_theme_stylebox_override("normal", h_norm)
+	_hub_btn.add_theme_stylebox_override("hover", btn_hov)
+	_hub_btn.add_theme_stylebox_override("pressed", btn_prs)
+	_hub_btn.add_theme_stylebox_override("focus", btn_hov)
+	_hub_btn.pressed.connect(trigger_return_to_hub)
+	btn_wrap.add_child(_hub_btn)

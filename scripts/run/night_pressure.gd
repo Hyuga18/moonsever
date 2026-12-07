@@ -44,20 +44,32 @@ const _STAGE_DMG_MULTS: Array[float] = [1.0, 1.12, 1.25, 1.40]
 const _STAGE_SPEED_MULTS: Array[float] = [1.0, 1.06, 1.12, 1.18]
 
 var oil: float = Tuning.LANTERN_OIL_MAX
+var oil_max: float = Tuning.LANTERN_OIL_MAX
 var shrines_kindled: int = 0
 var applied_blessings: Array[StringName] = []
+var extra_oil_burn_mult: float = 1.0
+var moon_speed_mult: float = 1.0
+var extra_enemy_dmg_mult: float = 1.0
+var extra_player_dmg_mult: float = 1.0
+var dawn_bonus_mult: float = 1.0
 
 
 func reset() -> void:
-	oil = Tuning.LANTERN_OIL_MAX
+	oil_max = Tuning.LANTERN_OIL_MAX
+	oil = oil_max
 	shrines_kindled = 0
 	applied_blessings.clear()
+	extra_oil_burn_mult = 1.0
+	moon_speed_mult = 1.0
+	extra_enemy_dmg_mult = 1.0
+	extra_player_dmg_mult = 1.0
+	dawn_bonus_mult = 1.0
 
 
 func tick_oil(dt: float, clock_frozen: bool, in_safe_shrine: bool, infinite_flare: bool) -> void:
 	if clock_frozen or in_safe_shrine or infinite_flare or not is_finite(dt) or dt <= 0.0:
 		return
-	var drain: float = Tuning.LANTERN_OIL_BURN_PER_SEC * blessing_oil_burn_mult() * dt
+	var drain: float = Tuning.LANTERN_OIL_BURN_PER_SEC * blessing_oil_burn_mult() * extra_oil_burn_mult * dt
 	oil = maxf(0.0, oil - drain)
 
 
@@ -70,16 +82,18 @@ func spend_flare_oil(infinite_flare: bool) -> void:
 func refill_oil(amount: float) -> void:
 	if not is_finite(amount) or amount <= 0.0:
 		return
-	oil = minf(Tuning.LANTERN_OIL_MAX, oil + amount)
+	oil = minf(oil_max, oil + amount)
 
 
 func oil_ratio() -> float:
-	if Tuning.LANTERN_OIL_MAX <= 0.0 or not is_finite(oil):
+	if oil_max <= 0.0 or not is_finite(oil):
 		return 0.0
-	return clampf(oil / Tuning.LANTERN_OIL_MAX, 0.0, 1.0)
+	return clampf(oil / oil_max, 0.0, 1.0)
 
 
 func oil_state() -> StringName:
+	# Uses absolute <= 25.0 low threshold even when Herbalist upgrades raise oil_max
+	# so a +45 shrine refill always lifts Tōya cleanly out of OIL_LOW.
 	if not is_finite(oil) or oil <= 0.001:
 		return OIL_EMPTY
 	if oil <= Tuning.LANTERN_OIL_LOW_THRESHOLD:
@@ -122,7 +136,8 @@ func effective_moon_t(night_t01: float) -> float:
 		return 0.0
 	var clamped_t: float = clampf(night_t01, 0.0, 1.0)
 	var slow_factor: float = maxf(0.45, 1.0 - float(maxi(0, shrines_kindled)) * Tuning.SHRINE_MOON_SLOW_PER_SHRINE)
-	return clampf(clamped_t * slow_factor, 0.0, 1.0)
+	var m_spd: float = clampf(moon_speed_mult, 0.5, 2.0) if is_finite(moon_speed_mult) else 1.0
+	return clampf(clamped_t * slow_factor * m_spd, 0.0, 1.0)
 
 
 func blight_stage(night_t01: float) -> int:
@@ -149,7 +164,8 @@ func blight_enemy_speed_mult(night_t01: float) -> float:
 
 
 func total_enemy_damage_mult(night_t01: float) -> float:
-	return minf(1.85, blight_enemy_damage_mult(night_t01) * oil_enemy_damage_mult())
+	var bm: float = clampf(extra_enemy_dmg_mult, 0.5, 2.5) if is_finite(extra_enemy_dmg_mult) else 1.0
+	return minf(2.25, blight_enemy_damage_mult(night_t01) * oil_enemy_damage_mult() * bm)
 
 
 func total_enemy_speed_mult(night_t01: float) -> float:
@@ -166,7 +182,8 @@ func dawn_damage_mult(night_t01: float) -> float:
 	if not is_finite(night_t01):
 		return 1.0
 	var ramp: float = clampf(night_t01 / maxf(0.01, Tuning.DAWN_LAST_LIGHT_T01), 0.0, 1.0)
-	return lerpf(1.0, Tuning.DAWN_MAX_DMG_MULT, ramp)
+	var bonus: float = clampf(dawn_bonus_mult, 1.0, 1.5) if is_finite(dawn_bonus_mult) else 1.0
+	return lerpf(1.0, Tuning.DAWN_MAX_DMG_MULT * bonus, ramp)
 
 
 func apply_blessing(blessing_id: StringName) -> bool:
@@ -206,7 +223,8 @@ func blessing_oil_burn_mult() -> float:
 
 
 func total_player_damage_mult(night_t01: float) -> float:
-	return dawn_damage_mult(night_t01) * blessing_damage_mult()
+	var extra: float = clampf(extra_player_dmg_mult, 0.5, 3.0) if is_finite(extra_player_dmg_mult) else 1.0
+	return dawn_damage_mult(night_t01) * blessing_damage_mult() * extra
 
 
 static func roll_shrine_choices(seed_value: int, shrine_index: int) -> Array[Dictionary]:

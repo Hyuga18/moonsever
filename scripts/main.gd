@@ -24,6 +24,8 @@ var pressure: NightPressure = NightPressure.new()
 var progress_path: String = ProgressStore.CONFIG_PATH
 var progress: ProgressStore = ProgressStore.new()
 var run_seed: int = _INITIAL_RUN_SEED
+var run_embers: int = 0
+var blood_moon_level: int = 0
 
 var _forms: FormRunner
 var _lantern: LanternController
@@ -36,6 +38,9 @@ var _time_since_combat: float = 0.0
 var _last_player_hp: float = Tuning.PLAYER_HP
 var _settings_path: String = CombatFeel.SETTINGS_PATH
 var _nearest_interact: Dictionary = {}
+var _bm_mods: Dictionary = BloodMoonRules.modifiers(0)
+var _end_persisted: bool = false
+var _sandbox_used: bool = false
 
 
 func _ready() -> void:
@@ -74,9 +79,12 @@ func _ready() -> void:
 
 	if _enemy_spawner != null:
 		_enemy_spawner.wailer_cast_started.connect(_on_wailer_cast_started)
+		_enemy_spawner.enemy_killed.connect(_on_enemy_killed)
+		_enemy_spawner.nest_cleared.connect(_on_nest_cleared)
 		_enemy_spawner.time_scale_fn = Callable(realm, &"enemy_time_scale")
 		_enemy_spawner.enemy_damage_mult_fn = Callable(self, &"_enemy_damage_mult")
 		_enemy_spawner.enemy_speed_mult_fn = Callable(self, &"_enemy_speed_mult")
+		_enemy_spawner.enemy_hp_mult_fn = Callable(self, &"_enemy_hp_mult")
 		if _field != null:
 			_enemy_spawner.water_speed_fn = Callable(_field, &"water_speed_scale_at")
 	if _player != null and _field != null:
@@ -89,6 +97,7 @@ func _ready() -> void:
 		_controls_menu.sandbox_flag_toggled.connect(_on_sandbox_flag_toggled)
 		_controls_menu.sandbox_all_toggled.connect(_on_sandbox_all_toggled)
 		_controls_menu.sandbox_action_requested.connect(_on_sandbox_action_requested)
+		_controls_menu.return_to_hub_requested.connect(_return_to_hinomori)
 		_controls_menu.menu_closed.connect(_on_menu_closed)
 		if _hud != null:
 			_controls_menu.bindings_changed.connect(_hud.update_bindings)
@@ -98,6 +107,7 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.update_bindings(bindings)
 		_hud.retry_requested.connect(_on_retry_requested)
+		_hud.return_to_hub_requested.connect(_return_to_hinomori)
 
 	if _map_overlay != null:
 		_map_overlay.update_bindings(bindings)
@@ -110,7 +120,7 @@ func _ready() -> void:
 	if _matron != null:
 		_matron.woken.connect(_on_matron_woken)
 		_matron.empty_house_entered.connect(_on_matron_empty_house_entered)
-		_matron.time_scale_fn = Callable(realm, &"enemy_time_scale")
+		_matron.time_scale_fn = Callable(self, &"_matron_time_scale")
 
 	_build_realm_visual()
 	start_run(_INITIAL_RUN_SEED)
@@ -118,12 +128,31 @@ func _ready() -> void:
 
 func start_run(seed_value: int) -> void:
 	run_seed = seed_value
+	run_embers = 0
+	_end_persisted = false
+	_sandbox_used = sandbox.is_any_active()
 	_sandbox_spawn_seq = 0
 	_time_since_combat = 0.0
 	_nearest_interact.clear()
 	night.reset()
 	realm.reset()
 	pressure.reset()
+
+	blood_moon_level = progress.blood_moon_selected
+	_bm_mods = BloodMoonRules.modifiers(blood_moon_level)
+	var meal_hp_bonus: float = 0.0
+	if progress.consume_cook_meal():
+		meal_hp_bonus = ProgressStore.COOK_MEAL_HP_BONUS
+		_save_progress()
+
+	pressure.oil_max = Tuning.LANTERN_OIL_MAX + progress.bonus_oil_max()
+	pressure.oil = pressure.oil_max
+	pressure.extra_oil_burn_mult = progress.oil_burn_mult() * float(_bm_mods["oil_burn_mult"])
+	pressure.moon_speed_mult = float(_bm_mods["moon_speed_mult"])
+	pressure.extra_enemy_dmg_mult = float(_bm_mods["enemy_dmg_mult"])
+	pressure.extra_player_dmg_mult = progress.blade_damage_mult()
+	pressure.dawn_bonus_mult = progress.dawn_bonus_mult()
+
 	_sync_realm_visual()
 	if _interact_overlay != null and _interact_overlay.is_open():
 		_interact_overlay.close_overlay()
@@ -141,11 +170,16 @@ func start_run(seed_value: int) -> void:
 		_hud.hide_outcome()
 
 	if _field != null:
-		var layout: Dictionary = _field.build(run_seed)
+		var layout: Dictionary = _field.build(run_seed, int(_bm_mods["shrine_penalty"]))
 		var spawn: Vector2 = layout["player_spawn"] as Vector2
 		if _player != null:
 			var spawn_3d := Vector3(spawn.x, YugureField.height_at(spawn.x, spawn.y) + 0.05, spawn.y)
 			_player.reset_state(spawn_3d)
+			var start_max_hp: float = Tuning.PLAYER_HP + progress.bonus_max_hp() + meal_hp_bonus
+			var start_max_sp: float = Tuning.SPIRIT_MAX + progress.bonus_max_spirit()
+			_player.stats.max_hp = start_max_hp
+			_player.stats.hp = start_max_hp
+			_player.stats.max_spirit = start_max_sp
 			if _forms != null:
 				_forms.reset_state()
 			if _lantern != null:
@@ -153,6 +187,7 @@ func start_run(seed_value: int) -> void:
 		if _enemy_spawner != null:
 			_enemy_spawner.setup(_player, _forms, _lantern)
 			_enemy_spawner.spawn_nests(_field.nest_points)
+			_enemy_spawner.spawn_v04_encounters(layout, int(_bm_mods["extra_elites"]))
 		if _matron != null:
 			var sq: Dictionary = layout["boss_square"] as Dictionary
 			var center: Vector2 = sq["center"] as Vector2
@@ -194,6 +229,10 @@ func _physics_process(delta: float) -> void:
 				_nearest_interact = _field.interactables.nearest_interactable(player_xz)
 			else:
 				_nearest_interact.clear()
+			if _nearest_interact.is_empty() and _enemy_spawner != null:
+				var mimic_lbl: String = _enemy_spawner.nearest_disguised_mimic_prompt(player_xz)
+				if not mimic_lbl.is_empty():
+					_nearest_interact = {"label": mimic_lbl}
 		var in_safe_shrine: bool = _is_in_safe_shrine(player_xz)
 		var inf_flare: bool = _lantern != null and _lantern.rules.infinite_charges
 		pressure.tick_oil(delta, night.clock_frozen or night.boss_awake, in_safe_shrine, inf_flare)
@@ -292,7 +331,7 @@ func _on_resonance_window_opened() -> void:
 
 
 func _on_parry_landed(_reflected: bool) -> void:
-	realm.add_charge(Tuning.REALM_GAIN_SPECIAL * pressure.blessing_realm_gain_mult())
+	realm.add_charge(Tuning.REALM_GAIN_SPECIAL * pressure.blessing_realm_gain_mult() * progress.realm_gain_mult())
 	var pw: Dictionary = CombatFeel.parry_weight()
 	if _player != null:
 		_player.apply_hitstop(float(pw["hitstop"]))
@@ -331,6 +370,48 @@ func _enemy_speed_mult() -> float:
 	return pressure.total_enemy_speed_mult(night.t01())
 
 
+func _enemy_hp_mult() -> float:
+	return float(_bm_mods.get("enemy_hp_mult", 1.0))
+
+
+func _matron_time_scale(pos_xz: Vector2) -> float:
+	return realm.enemy_time_scale(pos_xz) * float(_bm_mods.get("matron_speed_mult", 1.0))
+
+
+func _save_progress() -> void:
+	if progress.path.is_empty():
+		return
+	var save_err: Error = progress.save_to_disk()
+	if save_err != OK:
+		push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
+
+
+func _award_run_embers(base_amount: int) -> void:
+	if base_amount <= 0 or _sandbox_used or sandbox.is_any_active():
+		return
+	var mult: float = float(_bm_mods.get("ember_mult", 1.0)) * progress.ember_gain_mult()
+	var gained: int = maxi(1, int(roundf(float(base_amount) * mult)))
+	run_embers += gained
+	progress.add_embers(gained)
+
+
+func _on_enemy_killed(ember_reward: int, _is_elite: bool) -> void:
+	_award_run_embers(ember_reward)
+
+
+func _on_nest_cleared(ember_reward: int) -> void:
+	_award_run_embers(ember_reward)
+
+
+func _return_to_hinomori() -> void:
+	_save_progress()
+	if _player != null:
+		_player.restore_time_scale()
+	get_tree().paused = false
+	BindingsStore.release_all_actions()
+	get_tree().change_scene_to_file("res://scenes/hub/hinomori.tscn")
+
+
 func _is_in_safe_shrine(pos_xz: Vector2) -> bool:
 	return _field != null and _field.interactables != null and _field.interactables.is_in_safe_shrine(pos_xz)
 
@@ -349,7 +430,7 @@ func _sync_pressure_modifiers() -> void:
 	_forms.arsenal.cost_mult = Tuning.LAST_LIGHT_SPIRIT_DISCOUNT if pressure.is_last_light(night.t01()) else 1.0
 	_forms.arsenal.cooldown_mult = pressure.blessing_cooldown_mult()
 	_forms.spirit_gain_mult = pressure.blessing_spirit_gain_mult()
-	_forms.realm_gain_mult = pressure.blessing_realm_gain_mult()
+	_forms.realm_gain_mult = pressure.blessing_realm_gain_mult() * progress.realm_gain_mult()
 
 
 func _on_sub_overlay_closed() -> void:
@@ -383,6 +464,8 @@ func try_interact() -> bool:
 	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
 	var target: Dictionary = _field.interactables.nearest_interactable(player_xz)
 	if target.is_empty():
+		if _enemy_spawner != null and _enemy_spawner.try_trigger_disguised_mimic(player_xz):
+			return true
 		return false
 	var kind: StringName = target["kind"] as StringName
 	if kind == WorldInteractables.KIND_SHRINE:
@@ -392,6 +475,7 @@ func try_interact() -> bool:
 			return false
 		pressure.shrines_kindled += 1
 		pressure.refill_oil(Tuning.SHRINE_OIL_REFILL)
+		_award_run_embers(Tuning.EMBER_SHRINE)
 		_player.stats.hp = minf(_player.stats.max_hp, _player.stats.hp + Tuning.SHRINE_KINDLE_HEAL)
 		_last_player_hp = _player.stats.hp
 		_nearest_interact.clear()
@@ -411,9 +495,7 @@ func try_interact() -> bool:
 			return false
 		var surv_id: StringName = surv["id"] as StringName
 		if progress.record_survivor(surv_id):
-			var save_err: Error = progress.save_to_disk()
-			if save_err != OK:
-				push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
+			_save_progress()
 		_nearest_interact.clear()
 		if _sfx != null:
 			_sfx.play(&"resonance", 0.03, -4.0)
@@ -434,9 +516,7 @@ func try_interact() -> bool:
 			return false
 		var note_id: StringName = note["id"] as StringName
 		if progress.record_note(note_id):
-			var save_err: Error = progress.save_to_disk()
-			if save_err != OK:
-				push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
+			_save_progress()
 		if _sfx != null:
 			_sfx.play(&"resonance", 0.04, -5.0)
 		if _interact_overlay != null:
@@ -466,6 +546,7 @@ func toggle_map() -> bool:
 	snap["blight_stage_name"] = pressure.blight_stage_name(night.t01())
 	snap["water_zones"] = _field.water_zones if _field != null else []
 	snap["nests"] = _enemy_spawner.get_nest_statuses() if _enemy_spawner != null else []
+	snap["elites"] = _enemy_spawner.get_elite_statuses() if _enemy_spawner != null else []
 	snap["player_pos"] = Vector2(_player.global_position.x, _player.global_position.z) if _player != null else Vector2.ZERO
 	snap["player_facing"] = _player.facing if _player != null else Vector2(0.0, -1.0)
 	snap["rescued_total"] = progress.rescued_survivors.size()
@@ -657,13 +738,14 @@ func _refill_sandbox_resource(key: StringName) -> void:
 		_last_player_hp = _player.stats.hp
 	elif key == SandboxState.KEY_UNLIMITED_FLARE and _lantern != null:
 		_lantern.rules.charges = Tuning.LANTERN_FLARE_CHARGES
-		pressure.oil = Tuning.LANTERN_OIL_MAX
+		pressure.oil = pressure.oil_max
 
 
 func _on_sandbox_flag_toggled(key: StringName, enabled: bool) -> void:
 	if not sandbox.set_flag(key, enabled):
 		return
 	if enabled:
+		_sandbox_used = true
 		_refill_sandbox_resource(key)
 	_apply_sandbox_state(false)
 	if _controls_menu != null:
@@ -674,6 +756,8 @@ func _on_sandbox_flag_toggled(key: StringName, enabled: bool) -> void:
 
 
 func _on_sandbox_all_toggled(enabled: bool) -> void:
+	if enabled:
+		_sandbox_used = true
 	sandbox.set_all(enabled)
 	_apply_sandbox_state(enabled)
 	if _controls_menu != null:
@@ -686,6 +770,7 @@ func _on_sandbox_action_requested(action: StringName) -> void:
 		return
 	if night.outcome != NightState.OUTCOME_RUNNING:
 		return
+	_sandbox_used = true
 	match action:
 		ControlsMenu.SANDBOX_ACTION_WAKE_MATRON:
 			if _matron == null:
@@ -749,9 +834,22 @@ func _present_end_screen() -> void:
 	get_tree().paused = true
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var bm_msg: String = ""
+	if not _end_persisted:
+		_end_persisted = true
+		if _sandbox_used or sandbox.is_any_active():
+			bm_msg = "Sandbox active — Embers and Blood Moon unlocks disabled."
+		else:
+			if night.outcome == NightState.OUTCOME_WON:
+				_award_run_embers(Tuning.EMBER_MATRON)
+				var prev_max_bm: int = progress.blood_moon_max_unlocked
+				progress.record_matron_clear(blood_moon_level)
+				if progress.blood_moon_max_unlocked > prev_max_bm:
+					bm_msg = "Unlocked %s at Hinomori Shrine!" % BloodMoonRules.level_label(progress.blood_moon_max_unlocked)
+			_save_progress()
 	if _hud != null:
 		var broken: int = _matron.brain.broken_mask_count() if _matron != null else 0
-		_hud.show_outcome(night.outcome, night.t, broken)
+		_hud.show_outcome(night.outcome, night.t, broken, run_embers, progress.embers, bm_msg)
 
 
 func _sync_hud(delta: float) -> void:
@@ -783,8 +881,11 @@ func _sync_hud(delta: float) -> void:
 		"flare_charges": _lantern.rules.charges if _lantern != null else 0,
 		"flare_max": Tuning.LANTERN_FLARE_CHARGES,
 		"oil": pressure.oil,
-		"oil_max": Tuning.LANTERN_OIL_MAX,
+		"oil_max": pressure.oil_max,
 		"oil_state": pressure.oil_state(),
+		"run_embers": run_embers,
+		"total_embers": progress.embers,
+		"blood_moon_level": blood_moon_level,
 		"night_t": night.t,
 		"clock_frozen": night.clock_frozen,
 		"blight_stage": pressure.blight_stage(night_t01),

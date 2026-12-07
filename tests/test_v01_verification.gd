@@ -15,6 +15,7 @@ func after_each() -> void:
 
 func test_ember_f2_aoe_caps_at_two_closest_matron_masks_while_clearing_husk_pack() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 
@@ -90,6 +91,7 @@ func test_ember_f2_aoe_caps_at_two_closest_matron_masks_while_clearing_husk_pack
 
 func test_parry_release_buffered_form1_fires_riposte_on_unfreeze() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 
@@ -122,6 +124,7 @@ func test_parry_release_buffered_form1_fires_riposte_on_unfreeze() -> void:
 
 func test_review_focus_all_five_edge_cases() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 
@@ -168,6 +171,7 @@ func test_review_focus_all_five_edge_cases() -> void:
 
 func test_heaviest_fight_headless_cpu_budget_under_16_7ms() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 

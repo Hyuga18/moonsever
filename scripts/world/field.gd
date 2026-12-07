@@ -86,7 +86,7 @@ static func compute_nest_points(seed_value: int) -> Array[Vector2]:
 	return out
 
 
-func build(seed_value: int) -> Dictionary:
+func build(seed_value: int, shrine_penalty: int = 0) -> Dictionary:
 	if is_instance_valid(nav_region):
 		nav_region.enabled = false
 		nav_region = null
@@ -125,6 +125,12 @@ func build(seed_value: int) -> Dictionary:
 		interactables.clear_all()
 
 	var layout: Dictionary = YugureLayout.generate(seed_value)
+	if shrine_penalty > 0:
+		var trimmed: Array = (layout["shrines"] as Array).duplicate()
+		var drop_n: int = mini(shrine_penalty, maxi(0, trimmed.size() - 1))
+		for _d: int in range(drop_n):
+			trimmed.pop_back()
+		layout["shrines"] = trimmed
 	nest_points.clear()
 	for p: Variant in layout["nest_points"] as Array:
 		nest_points.append(p as Vector2)
