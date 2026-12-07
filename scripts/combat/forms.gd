@@ -46,6 +46,23 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_spawned_nodes()
+
+
+func reset_state() -> void:
+	cancel_held_actions()
+	_clear_spawned_nodes()
+	arsenal = Arsenal.new()
+	marks.clear()
+	_combo_index = 0
+	_last_swing_start = -100.0
+	_last_swing_duration = 0.0
+	_trail_emit_left = 0.0
+	_trail_step_accum = 0.0
+	_has_last_patch = false
+
+
+func _clear_spawned_nodes() -> void:
 	for entry: Dictionary in _vfx:
 		var n: Node = entry.get("node", null) as Node
 		if is_instance_valid(n):
@@ -124,8 +141,11 @@ func resolve_incoming_attack(
 		if is_projectile:
 			var spawn_pos: Vector3 = _player.global_position + Vector3(0.0, 1.1, 0.0)
 			var aim_3d := Vector3(_player.facing.x, 0.0, _player.facing.y)
-			if is_instance_valid(shooter):
-				var to_s: Vector3 = (shooter.global_position + Vector3(0.0, 1.1, 0.0)) - spawn_pos
+			var aim_target: Node3D = shooter
+			if is_instance_valid(aim_target) and not aim_target.visible and aim_target.has_method(&"fallback_target"):
+				aim_target = aim_target.call(&"fallback_target") as Node3D
+			if is_instance_valid(aim_target) and aim_target.visible:
+				var to_s: Vector3 = (aim_target.global_position + Vector3(0.0, 1.1, 0.0)) - spawn_pos
 				if to_s.length_squared() > 0.001:
 					aim_3d = to_s.normalized()
 			_spawn_projectile(
@@ -368,8 +388,9 @@ func _tick_fire_trail(delta: float, now: float) -> void:
 			for t: Node3D in targets:
 				if not _is_live_target(t):
 					continue
-				if t.global_position.distance_to(p_pos) <= 1.1:
-					_apply_hit(t, Tuning.EMBER_F3_TRAIL_DPS * 0.5, Arsenal.STYLE_EMBER, false, false, now)
+				var flat_d: float = Vector2(t.global_position.x - p_pos.x, t.global_position.z - p_pos.z).length()
+				if flat_d <= 1.1:
+					_apply_hit(t, Tuning.EMBER_F3_TRAIL_DPS * 0.5, Arsenal.STYLE_EMBER, false, false, now, true)
 		if float(p["remaining"]) <= 0.0:
 			var m: Node = p["mesh"] as Node
 			if is_instance_valid(m):
@@ -471,6 +492,7 @@ func _apply_hit(
 	is_res: bool,
 	reflected: bool,
 	now: float,
+	is_dot: bool = false,
 ) -> bool:
 	if not _is_live_target(target):
 		return false
@@ -500,6 +522,7 @@ func _apply_hit(
 		"eclipse": triggered_eclipse,
 		"element": element,
 		"reflected": reflected,
+		"dot": is_dot,
 		"pos": target.global_position,
 	}
 	if target.has_method(&"take_hit"):

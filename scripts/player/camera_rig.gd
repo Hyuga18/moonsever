@@ -3,6 +3,7 @@ extends Node3D
 
 const BASE_SPRING_LENGTH: float = 4.2
 const BOSS_SPRING_MULT: float = 2.0
+const BOSS_PULLBACK_RANGE: float = 28.0
 const LOCK_ON_RANGE: float = 24.0
 const MIN_PITCH: float = -1.134464 # -65 deg
 const MAX_PITCH: float = 0.610865  # +35 deg
@@ -101,6 +102,14 @@ func update_camera(delta: float, player_pos: Vector3) -> void:
 			if lock_target.is_in_group(&"boss"):
 				target_length = BASE_SPRING_LENGTH * BOSS_SPRING_MULT
 
+	if target_length <= BASE_SPRING_LENGTH and get_tree() != null:
+		for n: Node in get_tree().get_nodes_in_group(&"boss_root"):
+			if n is Node3D and is_instance_valid(n) and not n.is_queued_for_deletion():
+				var boss_node := n as Node3D
+				if player_pos.distance_to(boss_node.global_position) <= BOSS_PULLBACK_RANGE:
+					target_length = BASE_SPRING_LENGTH * BOSS_SPRING_MULT
+					break
+
 	rotation = Vector3(pitch, yaw, 0.0)
 	if _spring_arm != null:
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, target_length, 1.0 - exp(-8.0 * delta))
@@ -128,6 +137,17 @@ func _update_shoulder_clearance(delta: float) -> void:
 		_camera.position.x = target_x
 	else:
 		_camera.position.x = lerpf(_camera.position.x, target_x, 1.0 - exp(-12.0 * delta))
+
+
+func reset_camera() -> void:
+	lock_target = null
+	yaw = 0.0
+	pitch = -0.30
+	rotation = Vector3(pitch, yaw, 0.0)
+	if _spring_arm != null:
+		_spring_arm.spring_length = BASE_SPRING_LENGTH
+	if _camera != null:
+		_camera.position.x = SHOULDER_OFFSET_X
 
 
 func get_camera() -> Camera3D:

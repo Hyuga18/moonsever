@@ -11,6 +11,7 @@ var _lantern: LanternController
 
 var _nests: Array[Dictionary] = []
 var _husks: Array[HuskEnemy] = []
+var _summoned_husks: Array[HuskEnemy] = []
 var _wailers: Array[WailerEnemy] = []
 var _projectiles: Array[WailerProjectile] = []
 
@@ -18,6 +19,7 @@ var _projectiles: Array[WailerProjectile] = []
 func _exit_tree() -> void:
 	_nests.clear()
 	_husks.clear()
+	_summoned_husks.clear()
 	_wailers.clear()
 	_projectiles.clear()
 
@@ -34,6 +36,7 @@ func clear_all() -> void:
 		child.queue_free()
 	_nests.clear()
 	_husks.clear()
+	_summoned_husks.clear()
 	_wailers.clear()
 	_projectiles.clear()
 
@@ -54,11 +57,7 @@ func spawn_nest(center: Vector2) -> void:
 		var angle: float = float(i) * TAU / float(maxi(1, total_h))
 		var hx: float = center.x + cos(angle) * 3.0
 		var hz: float = center.y + sin(angle) * 3.0
-		var husk: HuskEnemy = _HuskScene.instantiate() as HuskEnemy
-		husk.position = Vector3(hx, YugureField.height_at(hx, hz) + 0.05, hz)
-		add_child(husk)
-		_husks.append(husk)
-		nest_husks.append(husk)
+		nest_husks.append(spawn_husk_at(Vector2(hx, hz), false, false))
 
 	var total_w: int = Tuning.NESTS_WAILERS
 	for j: int in range(total_w):
@@ -79,6 +78,29 @@ func spawn_nest(center: Vector2) -> void:
 		"husks": nest_husks,
 		"wailers": nest_wailers,
 	})
+
+
+func spawn_husk_at(pos: Vector2, start_awake: bool = true, is_summoned: bool = false) -> HuskEnemy:
+	var husk: HuskEnemy = _HuskScene.instantiate() as HuskEnemy
+	husk.position = Vector3(pos.x, YugureField.height_at(pos.x, pos.y) + 0.05, pos.y)
+	add_child(husk)
+	if start_awake:
+		husk.wake()
+	_husks.append(husk)
+	if is_summoned:
+		_summoned_husks.append(husk)
+	return husk
+
+
+func summoned_husk_count() -> int:
+	var count: int = 0
+	for i: int in range(_summoned_husks.size() - 1, -1, -1):
+		var h: HuskEnemy = _summoned_husks[i]
+		if not is_instance_valid(h) or h.is_queued_for_deletion() or h.is_dead():
+			_summoned_husks.remove_at(i)
+		else:
+			count += 1
+	return count
 
 
 func spawn_wailer_projectile(shooter: Node3D, origin: Vector3, dir_3d: Vector3) -> WailerProjectile:

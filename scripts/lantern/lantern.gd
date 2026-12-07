@@ -39,6 +39,18 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_vfx()
+
+
+func reset_state() -> void:
+	_clear_vfx()
+	rules = LanternRules.new()
+	_pulse_left = 0.0
+	if _light != null:
+		_light.light_energy = _BASE_ENERGY
+
+
+func _clear_vfx() -> void:
 	for entry: Dictionary in _vfx:
 		var node: Node = entry.get("node", null) as Node
 		if is_instance_valid(node):

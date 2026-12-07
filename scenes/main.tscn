@@ -6,6 +6,8 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/controls_menu.tscn" id="4_controls"]
 [ext_resource type="PackedScene" path="res://scenes/world/field.tscn" id="5_field"]
 [ext_resource type="Script" path="res://scripts/enemies/enemy_spawner.gd" id="6_spawner"]
+[ext_resource type="PackedScene" path="res://scenes/boss/matron.tscn" id="7_matron"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="8_hud"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.486, 0.243, 0.322, 1)
@@ -52,5 +54,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 34)
 
 [node name="EnemySpawner" type="Node3D" parent="."]
 script = ExtResource("6_spawner")
+
+[node name="Matron" parent="." instance=ExtResource("7_matron")]
+
+[node name="Hud" parent="." instance=ExtResource("8_hud")]
 
 [node name="ControlsMenu" parent="." unique_id=475061733 instance=ExtResource("4_controls")]
