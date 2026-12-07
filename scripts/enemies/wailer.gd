@@ -17,6 +17,7 @@ var _cast_t: float = 0.0
 var _cd_left: float = 0.0
 var _blind_left: float = 0.0
 var _flash_left: float = 0.0
+var _hitstop_left: float = 0.0
 var _knockback: Vector2 = Vector2.ZERO
 var _body_mat: StandardMaterial3D
 
@@ -68,12 +69,29 @@ func is_dead() -> bool:
 	return state == EnemyAI.WAILER_DEAD or stats.hp <= 0.0
 
 
+func apply_hitstop(duration: float) -> void:
+	if is_finite(duration) and duration > 0.0:
+		_hitstop_left = maxf(_hitstop_left, duration)
+
+
+func is_in_hitstop() -> bool:
+	return _hitstop_left > 0.0
+
+
 func take_hit(event: Dictionary) -> void:
 	if is_dead():
 		return
 	wake()
 	var dmg: float = float(event.get("dmg", 0.0))
 	var killed: bool = stats.damage(dmg)
+	var kb: Variant = event.get("knockback", Vector2.ZERO)
+	if kb is Vector2:
+		var kb_v: Vector2 = kb as Vector2
+		if kb_v.is_finite() and kb_v.length_squared() > 0.0:
+			_knockback = kb_v
+	var hs: float = float(event.get("hitstop", 0.0))
+	if hs > 0.0:
+		apply_hitstop(hs)
 
 	var is_res: bool = bool(event.get("resonance", false))
 	var is_ecl: bool = bool(event.get("eclipse", false))
@@ -105,6 +123,9 @@ func step_ai(
 	spawner: EnemySpawner,
 ) -> void:
 	if is_dead() or not is_instance_valid(player):
+		return
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
 		return
 
 	if _blind_left > 0.0:
@@ -156,6 +177,8 @@ func step_ai(
 			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin)
 	elif next_state != EnemyAI.WAILER_CAST or prev_state != EnemyAI.WAILER_CAST:
 		_cast_t = 0.0
+		if next_state == EnemyAI.WAILER_CAST and prev_state != EnemyAI.WAILER_CAST and spawner != null:
+			spawner.notify_wailer_cast(global_position)
 
 	state = next_state
 	if _telegraph != null:

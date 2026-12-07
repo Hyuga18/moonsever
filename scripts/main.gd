@@ -21,25 +21,45 @@ var run_seed: int = _INITIAL_RUN_SEED
 
 var _forms: FormRunner
 var _lantern: LanternController
+var _sfx: SfxPlayer
 var _sandbox_spawn_seq: int = 0
+var _time_since_combat: float = 0.0
+var _last_player_hp: float = Tuning.PLAYER_HP
+var _settings_path: String = CombatFeel.SETTINGS_PATH
 
 
 func _ready() -> void:
+	_sfx = SfxPlayer.new()
+	_sfx.name = "Sfx"
+	add_child(_sfx)
+
 	var bindings: Dictionary = BindingsStore.load_from_disk()
 	BindingsStore.apply_to_input_map(bindings)
+	var resonance_mult: float = CombatFeel.load_resonance_mult(_settings_path)
 
 	if _player != null:
 		_forms = _player.get_node_or_null("FormRunner") as FormRunner
 		_lantern = _player.get_node_or_null("Lantern") as LanternController
 		if _forms != null:
+			_forms.resonance_window_mult = resonance_mult
 			_forms.area_impact.connect(_on_area_impact)
+			_forms.hit_landed.connect(_on_player_hit_landed)
+			_forms.swing_started.connect(_on_player_swing_started)
+			_forms.resonance_window_opened.connect(_on_resonance_window_opened)
+			_forms.parry_landed.connect(_on_parry_landed)
+			_forms.attack_resolved.connect(_on_attack_resolved)
 			if _hud != null:
 				_forms.spirit_refused.connect(_hud.flash_spirit_refused)
 		if _lantern != null:
 			_lantern.area_impact.connect(_on_area_impact)
 
+	if _enemy_spawner != null:
+		_enemy_spawner.wailer_cast_started.connect(_on_wailer_cast_started)
+
 	if _controls_menu != null:
 		_controls_menu.setup(bindings)
+		_controls_menu.set_resonance_mult(resonance_mult)
+		_controls_menu.resonance_window_changed.connect(_on_resonance_window_changed)
 		_controls_menu.sandbox_flag_toggled.connect(_on_sandbox_flag_toggled)
 		_controls_menu.sandbox_all_toggled.connect(_on_sandbox_all_toggled)
 		_controls_menu.sandbox_action_requested.connect(_on_sandbox_action_requested)
@@ -60,6 +80,7 @@ func _ready() -> void:
 func start_run(seed_value: int) -> void:
 	run_seed = seed_value
 	_sandbox_spawn_seq = 0
+	_time_since_combat = 0.0
 	night.reset()
 	get_tree().paused = false
 	BindingsStore.release_all_actions()
@@ -94,6 +115,8 @@ func start_run(seed_value: int) -> void:
 	if _sky_controller != null:
 		_sky_controller.set_night_time(0.0)
 	_apply_sandbox_state(true)
+	if _player != null:
+		_last_player_hp = _player.stats.hp
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -107,6 +130,14 @@ func _physics_process(delta: float) -> void:
 	night.tick(delta)
 	if night.boss_awake and not was_awake and _matron != null and not _matron.is_awake() and not _matron.is_defeated():
 		_matron.wake()
+
+	if _player != null:
+		if _player.stats.hp < _last_player_hp - 0.001:
+			_time_since_combat = 0.0
+		else:
+			_time_since_combat += delta
+		CombatFeel.tick_regen(_player.stats, _time_since_combat, night.boss_awake, delta)
+		_last_player_hp = _player.stats.hp
 
 	var player_dead: bool = _player != null and not _player.stats.god_mode and _player.stats.hp <= 0.0
 	var boss_defeated: bool = _matron != null and _matron.is_defeated()
@@ -131,6 +162,59 @@ func _notification(what: int) -> void:
 func _on_area_impact(pos: Vector3, radius: float, impulse: float) -> void:
 	if _field != null and _field.breakables != null:
 		_field.breakables.hit_at(pos, radius, impulse)
+
+
+func _on_player_swing_started(_element: StringName) -> void:
+	if _sfx != null:
+		_sfx.play(&"slash", 0.07, -6.0)
+
+
+func _on_player_hit_landed(event: Dictionary) -> void:
+	_time_since_combat = 0.0
+	if bool(event.get("dot", false)):
+		return
+	var shake: float = float(event.get("shake", 0.0))
+	if shake > 0.0 and _player != null and _player.camera_rig != null:
+		_player.camera_rig.add_shake(shake)
+	if _sfx != null:
+		if bool(event.get("eclipse", false)):
+			_sfx.play(&"eclipse", 0.03, -2.5)
+		else:
+			_sfx.play(&"impact", 0.06, -4.0)
+
+
+func _on_resonance_window_opened() -> void:
+	if _sfx != null:
+		_sfx.play(&"resonance", 0.02, -5.0)
+
+
+func _on_parry_landed(_reflected: bool) -> void:
+	_time_since_combat = 0.0
+	var pw: Dictionary = CombatFeel.parry_weight()
+	if _player != null:
+		_player.apply_hitstop(float(pw["hitstop"]))
+		if _player.camera_rig != null:
+			_player.camera_rig.add_shake(float(pw["shake"]))
+	if _sfx != null:
+		_sfx.play(&"parry", 0.03, -2.0)
+
+
+func _on_attack_resolved(_outcome: StringName) -> void:
+	_time_since_combat = 0.0
+
+
+func _on_wailer_cast_started(_pos: Vector3) -> void:
+	if _sfx != null:
+		_sfx.play(&"wailer_windup", 0.05, -5.0)
+
+
+func _on_resonance_window_changed(mult: float) -> void:
+	var snapped: float = CombatFeel.clamp_resonance_mult(mult)
+	if _forms != null:
+		_forms.resonance_window_mult = snapped
+	var save_err: Error = CombatFeel.save_resonance_mult(snapped, _settings_path)
+	if save_err != OK:
+		push_warning("Main: failed to save settings to %s (err=%d)" % [_settings_path, save_err])
 
 
 func _on_matron_woken() -> void:
@@ -171,6 +255,7 @@ func _refill_sandbox_resource(key: StringName) -> void:
 		_player.stats.spirit = Tuning.SPIRIT_MAX
 	elif key == SandboxState.KEY_GOD_MODE and _player != null:
 		_player.stats.hp = _player.stats.max_hp
+		_last_player_hp = _player.stats.hp
 	elif key == SandboxState.KEY_UNLIMITED_FLARE and _lantern != null:
 		_lantern.rules.charges = Tuning.LANTERN_FLARE_CHARGES
 

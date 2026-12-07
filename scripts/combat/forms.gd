@@ -5,6 +5,10 @@ signal spirit_refused()
 signal hit_landed(event: Dictionary)
 signal area_impact(pos: Vector3, radius: float, impulse: float)
 signal style_switched(active: StringName)
+signal swing_started(element: StringName)
+signal resonance_window_opened()
+signal parry_landed(reflected: bool)
+signal attack_resolved(outcome: StringName)
 
 const _EMBER_COLOR := Color(0.96, 0.45, 0.16, 0.85)
 const _MOON_COLOR := Color(0.58, 0.78, 1.0, 0.85)
@@ -16,11 +20,17 @@ const _WAVE_HALF_WIDTH: float = 1.2
 var arsenal: Arsenal = Arsenal.new()
 var marks: Dictionary = {}
 var light_mult_fn: Callable = Callable()
+var resonance_window_mult: float = 1.0
 
 var _player: PlayerController
 var _combo_index: int = 0
 var _last_swing_start: float = -100.0
 var _last_swing_duration: float = 0.0
+var _resonance_cue_fired: bool = true
+var _glint_mesh: MeshInstance3D
+var _buf_switch: bool = false
+var _buf_form1: bool = false
+var _buf_form3: bool = false
 
 var _charging_orb: bool = false
 var _charge_time: float = 0.0
@@ -47,6 +57,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_clear_spawned_nodes()
+	if is_instance_valid(_glint_mesh) and _glint_mesh.get_parent() != self:
+		_glint_mesh.queue_free()
+	_glint_mesh = null
 
 
 func reset_state() -> void:
@@ -57,6 +70,9 @@ func reset_state() -> void:
 	_combo_index = 0
 	_last_swing_start = -100.0
 	_last_swing_duration = 0.0
+	_resonance_cue_fired = true
+	_set_glint_visible(false)
+	_clear_input_buffer()
 	_trail_emit_left = 0.0
 	_trail_step_accum = 0.0
 	_has_last_patch = false
@@ -93,6 +109,13 @@ func start_guard(now: float) -> void:
 func cancel_held_actions() -> void:
 	_cancel_charge()
 	_stop_guard()
+	_clear_input_buffer()
+
+
+func _clear_input_buffer() -> void:
+	_buf_switch = false
+	_buf_form1 = false
+	_buf_form3 = false
 
 
 func is_guarding() -> bool:
@@ -103,15 +126,37 @@ func is_charging_orb() -> bool:
 	return _charging_orb
 
 
+func is_resonance_glint_visible() -> bool:
+	return is_instance_valid(_glint_mesh) and _glint_mesh.visible
+
+
 func _physics_process(delta: float) -> void:
 	if _player == null:
 		return
 	var now: float = _player.sim_time
+	if _player.is_frozen_this_tick():
+		if Input.is_action_just_pressed(InputActions.SWITCH_STYLE):
+			_buf_switch = true
+		if Input.is_action_just_pressed(InputActions.FORM1):
+			_buf_form1 = true
+		if Input.is_action_just_pressed(InputActions.FORM3):
+			_buf_form3 = true
+		# Keep active world-space projectiles, fire patches, and VFX ticking during player hitstop.
+		_tick_fire_trail(delta, now)
+		_tick_projectiles(delta, now)
+		_tick_vfx(delta)
+		return
 
-	_handle_style_switch(now)
-	_handle_form1(now)
+	var want_switch: bool = _buf_switch
+	var want_form1: bool = _buf_form1
+	var want_form3: bool = _buf_form3
+	_clear_input_buffer()
+
+	_handle_style_switch(now, want_switch)
+	_handle_form1(now, want_form1)
+	_tick_resonance_cue(now)
 	_handle_form2(delta, now)
-	_handle_form3(now)
+	_handle_form3(now, want_form3)
 	_tick_fire_trail(delta, now)
 	_tick_projectiles(delta, now)
 	_tick_vfx(delta)
@@ -129,10 +174,13 @@ func resolve_incoming_attack(
 	if _player.invulnerable(now):
 		if _player.is_in_perfect_dodge_window(now):
 			_player.trigger_perfect_dodge()
+			attack_resolved.emit(&"perfect_dodge")
 			return {"outcome": &"perfect_dodge", "damage_taken": 0.0, "stagger": 0.0}
+		attack_resolved.emit(&"dodge")
 		return {"outcome": &"dodge", "damage_taken": 0.0, "stagger": 0.0}
 
 	if not _guarding or arsenal.active != Arsenal.STYLE_MOON:
+		attack_resolved.emit(&"hit")
 		return {"outcome": &"hit", "damage_taken": incoming_dmg, "stagger": 0.0}
 
 	var res: StringName = Arsenal.guard_result(now - _guard_start)
@@ -156,10 +204,15 @@ func resolve_incoming_attack(
 				Arsenal.STYLE_MOON,
 				true,
 			)
+			parry_landed.emit(true)
+			attack_resolved.emit(&"parry_reflect")
 			return {"outcome": &"parry_reflect", "damage_taken": 0.0, "stagger": 0.0}
+		parry_landed.emit(false)
+		attack_resolved.emit(&"parry")
 		return {"outcome": &"parry", "damage_taken": 0.0, "stagger": Tuning.MOON_GUARD_STAGGER_TIME}
 
 	if _player.stats.spend(Tuning.MOON_GUARD_BLOCK_COST):
+		attack_resolved.emit(&"block")
 		return {
 			"outcome": &"block",
 			"damage_taken": incoming_dmg * (1.0 - Tuning.MOON_GUARD_BLOCK_REDUCE),
@@ -167,22 +220,26 @@ func resolve_incoming_attack(
 		}
 	spirit_refused.emit()
 	_stop_guard()
+	attack_resolved.emit(&"guard_break")
 	return {"outcome": &"guard_break", "damage_taken": incoming_dmg, "stagger": 0.0}
 
 
-func _handle_style_switch(now: float) -> void:
-	if not Input.is_action_just_pressed(InputActions.SWITCH_STYLE):
+func _handle_style_switch(now: float, buffered: bool = false) -> void:
+	if not buffered and not Input.is_action_just_pressed(InputActions.SWITCH_STYLE):
 		return
 	if arsenal.switch_style(now):
 		cancel_held_actions()
 		_combo_index = 0
+		_last_swing_duration = 0.0
+		_resonance_cue_fired = true
+		_set_glint_visible(false)
 		var col: Color = _EMBER_COLOR if arsenal.active == Arsenal.STYLE_EMBER else _MOON_COLOR
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 1.0, 0.0), Vector3(1.2, 0.25, 1.2), col, 0.16, _player.facing)
 		style_switched.emit(arsenal.active)
 
 
-func _handle_form1(now: float) -> void:
-	if not Input.is_action_just_pressed(InputActions.FORM1):
+func _handle_form1(now: float, buffered: bool = false) -> void:
+	if not buffered and not Input.is_action_just_pressed(InputActions.FORM1):
 		return
 	if _guarding or _charging_orb:
 		return
@@ -199,7 +256,7 @@ func _handle_form1(now: float) -> void:
 	if _player.has_free_resonance:
 		_player.has_free_resonance = false
 		is_res = true
-	elif _last_swing_duration > 0.0 and CombatStats.is_resonance(since_last, _last_swing_duration):
+	elif _last_swing_duration > 0.0 and CombatStats.is_resonance(since_last, _last_swing_duration, resonance_window_mult):
 		is_res = true
 
 	if since_last > _last_swing_duration + 0.45:
@@ -208,6 +265,9 @@ func _handle_form1(now: float) -> void:
 	_combo_index = (_combo_index % max_hits) + 1
 	_last_swing_start = now
 	_last_swing_duration = swing_dur
+	_resonance_cue_fired = false
+	_set_glint_visible(false)
+	swing_started.emit(arsenal.active)
 
 	var atk_range: float = Tuning.EMBER_F1_RANGE if is_ember else Tuning.MOON_F1_RANGE
 	var targets: Array[Node3D] = _get_combat_targets()
@@ -263,7 +323,7 @@ func _fire_moonlight_wave(targets: Array[Node3D], is_res: bool, now: float, hit_
 		var perp: float = absf(rel.x * (-dir.y) + rel.y * dir.x)
 		if perp <= _WAVE_HALF_WIDTH:
 			var tid: int = t.get_instance_id()
-			if _apply_hit(t, Tuning.MOON_F1_WAVE_DMG, Arsenal.STYLE_MOON, is_res, false, now):
+			if _apply_hit(t, Tuning.MOON_F1_WAVE_DMG, Arsenal.STYLE_MOON, is_res, false, now, false, true):
 				landed = true
 				hit_ids[tid] = true
 	return landed
@@ -331,8 +391,8 @@ func _handle_form2(delta: float, now: float) -> void:
 		)
 
 
-func _handle_form3(now: float) -> void:
-	if not Input.is_action_just_pressed(InputActions.FORM3):
+func _handle_form3(now: float, buffered: bool = false) -> void:
+	if not buffered and not Input.is_action_just_pressed(InputActions.FORM3):
 		return
 	if arsenal.cooldown_left(3, now) > 0.0:
 		return
@@ -479,7 +539,7 @@ func _tick_projectiles(delta: float, now: float) -> void:
 				if not _is_live_target(t):
 					continue
 				if Vector2(t.global_position.x - pos.x, t.global_position.z - pos.z).length() <= radius + 0.55:
-					_apply_hit(t, dmg, elem, false, refl, now)
+					_apply_hit(t, dmg, elem, false, refl, now, false, true, false, pos)
 			if is_instance_valid(mesh):
 				mesh.queue_free()
 			_projectiles.remove_at(i)
@@ -493,6 +553,9 @@ func _apply_hit(
 	reflected: bool,
 	now: float,
 	is_dot: bool = false,
+	is_heavy: bool = false,
+	apply_attacker_hitstop: bool = true,
+	kb_origin: Variant = null,
 ) -> bool:
 	if not _is_live_target(target):
 		return false
@@ -514,6 +577,22 @@ func _apply_hit(
 
 	_player.stats.gain_spirit(Tuning.SPIRIT_PER_HIT)
 
+	var weight: Dictionary = CombatFeel.hit_weight(is_heavy, is_res, triggered_eclipse, is_dot)
+	var hitstop: float = float(weight["hitstop"])
+	var shake: float = float(weight["shake"])
+	var kb_speed: float = float(weight["knockback"])
+	var kb_vec := Vector2.ZERO
+	if kb_speed > 0.0:
+		var origin_3d: Vector3 = kb_origin as Vector3 if kb_origin is Vector3 else _player.global_position
+		var delta_xz := Vector2(
+			target.global_position.x - origin_3d.x,
+			target.global_position.z - origin_3d.z,
+		)
+		var push_dir: Vector2 = delta_xz.normalized() if delta_xz.length_squared() > 0.0001 else _player.facing.normalized()
+		kb_vec = push_dir * kb_speed
+	if hitstop > 0.0 and apply_attacker_hitstop:
+		_player.apply_hitstop(hitstop)
+
 	var event: Dictionary = {
 		"target": target,
 		"target_id": target_id,
@@ -523,12 +602,35 @@ func _apply_hit(
 		"element": element,
 		"reflected": reflected,
 		"dot": is_dot,
+		"heavy": is_heavy,
+		"hitstop": hitstop,
+		"shake": shake,
+		"knockback": kb_vec,
 		"pos": target.global_position,
 	}
 	if target.has_method(&"take_hit"):
 		target.call(&"take_hit", event)
 	hit_landed.emit(event)
 	return true
+
+
+func _tick_resonance_cue(now: float) -> void:
+	if _last_swing_duration <= 0.0:
+		_set_glint_visible(false)
+		return
+	var since: float = now - _last_swing_start
+	if CombatStats.is_resonance(since, _last_swing_duration, resonance_window_mult):
+		if not _resonance_cue_fired:
+			_resonance_cue_fired = true
+			_set_glint_visible(true)
+			resonance_window_opened.emit()
+	else:
+		_set_glint_visible(false)
+
+
+func _set_glint_visible(vis: bool) -> void:
+	if is_instance_valid(_glint_mesh):
+		_glint_mesh.visible = vis
 
 
 func _snap_soft_target(targets: Array[Node3D], snap_range: float) -> void:
@@ -583,6 +685,23 @@ func _build_persistent_vfx() -> void:
 	_guard_mesh.material_override = _make_vfx_material(Color(0.58, 0.78, 1.0, 0.32))
 	_guard_mesh.visible = false
 	add_child(_guard_mesh)
+
+	_glint_mesh = MeshInstance3D.new()
+	var glint_box := BoxMesh.new()
+	glint_box.size = Vector3(0.24, 0.24, 0.24)
+	_glint_mesh.mesh = glint_box
+	_glint_mesh.rotation = Vector3(PI * 0.25, PI * 0.25, 0.0)
+	var glint_mat: StandardMaterial3D = _make_vfx_material(_GOLD_COLOR)
+	glint_mat.emission_energy_multiplier = 3.4
+	_glint_mesh.material_override = glint_mat
+	_glint_mesh.visible = false
+	var blade: Node3D = _player.get_node_or_null("Visual/Tsukikage") as Node3D if _player != null else null
+	if blade != null:
+		_glint_mesh.position = Vector3(0.0, 0.0, -0.42)
+		blade.add_child(_glint_mesh)
+	else:
+		_glint_mesh.position = Vector3(0.0, 1.15, -0.5)
+		add_child(_glint_mesh)
 
 
 func _make_vfx_material(col: Color) -> StandardMaterial3D:

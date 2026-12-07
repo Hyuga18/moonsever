@@ -78,3 +78,63 @@ static func wailer_next(state: StringName, ctx: Dictionary) -> StringName:
 	if cd_ready:
 		return WAILER_CAST
 	return WAILER_IDLE
+
+
+static func assign_husk_tokens(
+	candidates: Array[Dictionary],
+	current_holders: Array[int],
+	max_tokens: int = Tuning.HUSK_MAX_ATTACK_TOKENS,
+) -> Array[int]:
+	var cap: int = maxi(0, max_tokens)
+	var out: Array[int] = []
+	if cap == 0 or candidates.is_empty():
+		return out
+
+	var eligible_by_id: Dictionary = {}
+	var eligible_list: Array[Dictionary] = []
+	for entry: Dictionary in candidates:
+		if not bool(entry.get("eligible", false)) or not entry.has("id"):
+			continue
+		var dist: float = float(entry.get("dist", INF))
+		if not is_finite(dist):
+			continue
+		var id: int = int(entry["id"])
+		if eligible_by_id.has(id):
+			continue
+		var norm: Dictionary = {
+			"id": id,
+			"dist": dist,
+			"grabbing": bool(entry.get("grabbing", false)),
+		}
+		eligible_by_id[id] = norm
+		eligible_list.append(norm)
+
+	# Keep grabbing holders first, then other still-eligible holders to avoid thrashing.
+	for id: int in current_holders:
+		if out.size() >= cap:
+			break
+		if eligible_by_id.has(id) and not out.has(id) and bool((eligible_by_id[id] as Dictionary)["grabbing"]):
+			out.append(id)
+	for id: int in current_holders:
+		if out.size() >= cap:
+			break
+		if eligible_by_id.has(id) and not out.has(id):
+			out.append(id)
+
+	if out.size() >= cap:
+		return out
+
+	eligible_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da: float = float(a["dist"])
+		var db: float = float(b["dist"])
+		if da != db:
+			return da < db
+		return int(a["id"]) < int(b["id"])
+	)
+	for item: Dictionary in eligible_list:
+		if out.size() >= cap:
+			break
+		var id: int = int(item["id"])
+		if not out.has(id):
+			out.append(id)
+	return out

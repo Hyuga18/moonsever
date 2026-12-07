@@ -43,11 +43,12 @@ func damage(amount: float) -> bool:
 	return not is_finite(hp) or hp <= 0.0
 
 
-static func is_resonance(t_since_swing: float, swing: float) -> bool:
+static func is_resonance(t_since_swing: float, swing: float, window_mult: float = 1.0) -> bool:
 	if not is_finite(t_since_swing) or not is_finite(swing) or swing <= 0.0:
 		return false
+	var mult: float = maxf(0.5, window_mult) if is_finite(window_mult) else 1.0
 	var start: float = swing * Tuning.RESONANCE_WINDOW_START
-	return t_since_swing >= start and t_since_swing <= start + Tuning.RESONANCE_WINDOW_LEN
+	return t_since_swing >= start and t_since_swing <= start + Tuning.RESONANCE_WINDOW_LEN * mult
 
 
 static func is_perfect_dodge(t_since_dodge: float) -> bool:

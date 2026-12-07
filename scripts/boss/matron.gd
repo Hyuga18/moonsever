@@ -47,6 +47,7 @@ var _attack_cd: float = 1.6
 var _active_attack: StringName = &""
 var _attack_timer: float = 0.0
 var _stagger_left: float = 0.0
+var _hitstop_left: float = 0.0
 var _rib_open: float = 0.0
 
 
@@ -74,6 +75,7 @@ func reset_boss(seed_value: int) -> void:
 	_active_attack = &""
 	_attack_timer = 0.0
 	_stagger_left = 0.0
+	_hitstop_left = 0.0
 	_rib_open = 0.0
 	_hearth_flash = 0.0
 	if _hearth_mat != null:
@@ -120,6 +122,15 @@ func get_hearth_part() -> MatronPart:
 	return _hearth_part
 
 
+func apply_hitstop(duration: float) -> void:
+	if is_finite(duration) and duration > 0.0:
+		_hitstop_left = maxf(_hitstop_left, duration)
+
+
+func is_in_hitstop() -> bool:
+	return _hitstop_left > 0.0
+
+
 func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) -> void:
 	if is_defeated():
 		return
@@ -128,12 +139,15 @@ func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) 
 
 	var prev_phase: StringName = brain.phase
 	var dmg: float = float(event.get("dmg", 0.0))
+	var hs: float = float(event.get("hitstop", 0.0))
 	var elem: StringName = event.get("element", Arsenal.STYLE_EMBER) as StringName
 	var is_big: bool = bool(event.get("resonance", false)) or bool(event.get("eclipse", false))
 	var flash_col: Color = _GOLD_FLASH if is_big else (_EMBER_GLOW if elem == Arsenal.STYLE_EMBER else _CYAN_TELEGRAPH)
+	var hit_applied: bool = false
 
 	if part_kind == &"mask":
 		if brain.hit_mask(part_index, dmg):
+			hit_applied = true
 			_mask_flash[part_index] = 0.18
 			_mask_mats[part_index].albedo_color = flash_col
 			_mask_mats[part_index].emission = flash_col
@@ -142,11 +156,15 @@ func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) 
 				_set_mask_active(part_index, false)
 	elif part_kind == &"hearth":
 		if brain.hit_hearth(dmg):
+			hit_applied = true
 			_hearth_flash = 0.18
 			_hearth_mat.emission = flash_col
 			_hearth_mat.emission_energy_multiplier = 3.2
 			if elem == Arsenal.STYLE_EMBER and not bool(event.get("dot", false)) and brain.light_lantern():
 				_sync_lantern_mats()
+
+	if hit_applied and hs > 0.0:
+		apply_hitstop(hs)
 
 	if brain.phase != prev_phase:
 		_on_phase_transition(brain.phase)
@@ -157,6 +175,9 @@ func _physics_process(delta: float) -> void:
 
 
 func step_boss(delta: float) -> void:
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
+		return
 	_tick_vfx(delta)
 	_tick_flashes(delta)
 
