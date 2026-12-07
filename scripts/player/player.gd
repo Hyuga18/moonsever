@@ -8,6 +8,7 @@ var has_free_resonance: bool = false
 var grabbed: bool = false
 var external_pull: Vector2 = Vector2.ZERO
 var allow_dodge_cancel: bool = false
+var water_speed_fn: Callable = Callable()
 
 const _GRAB_SPEED_SCALE: float = 0.35
 
@@ -29,6 +30,39 @@ func _ready() -> void:
 	collision_layer = Tuning.LAYER_PLAYER
 	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_ENEMY
 	add_to_group(&"player")
+	_apply_stylized_visuals()
+
+
+func _apply_stylized_visuals() -> void:
+	if visual == null:
+		return
+	CelMaterials.replace_with_model(
+		visual,
+		CelMaterials.MODEL_TOYA,
+		"ToyaModel",
+		["Body", "Head", "MoonCape"],
+		0.016,
+		true,
+		true,
+	)
+	var blade_node: MeshInstance3D = visual.get_node_or_null("Tsukikage") as MeshInstance3D
+	if blade_node != null:
+		var blade_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_TSUKIKAGE)
+		if blade_model != null:
+			blade_node.mesh = null
+			blade_node.position = Vector3(0.335, 0.87, -0.195)
+			blade_model.name = "TsukikageModel"
+			blade_node.add_child(blade_model)
+			CelMaterials.apply_to_tree(blade_model, 0.008, true, true)
+	var lantern_node: MeshInstance3D = visual.get_node_or_null("LanternHip") as MeshInstance3D
+	if lantern_node != null:
+		var lantern_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_LANTERN)
+		if lantern_model != null:
+			lantern_node.mesh = null
+			lantern_node.position = Vector3(-0.30, 0.86, -0.14)
+			lantern_model.name = "ShrineLanternModel"
+			lantern_node.add_child(lantern_model)
+			CelMaterials.apply_to_tree(lantern_model, 0.009, true, true)
 
 
 func _exit_tree() -> void:
@@ -108,7 +142,7 @@ func _physics_process(delta: float) -> void:
 		velocity.x = _dash_velocity.x
 		velocity.z = _dash_velocity.y
 	else:
-		var walk_speed: float = Tuning.PLAYER_WALK * (_GRAB_SPEED_SCALE if grabbed else 1.0)
+		var walk_speed: float = Tuning.PLAYER_WALK * (_GRAB_SPEED_SCALE if grabbed else 1.0) * _water_speed_scale()
 		velocity.x = wish_dir.x * walk_speed + external_pull.x
 		velocity.z = wish_dir.y * walk_speed + external_pull.y
 	external_pull = Vector2.ZERO
@@ -246,6 +280,15 @@ func _sync_visual(delta: float) -> void:
 		return
 	var target_yaw: float = atan2(-facing.x, -facing.y)
 	visual.rotation.y = lerp_angle(visual.rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
+
+
+func _water_speed_scale() -> float:
+	if not water_speed_fn.is_valid():
+		return 1.0
+	var s: float = float(water_speed_fn.call(Vector2(global_position.x, global_position.z)))
+	if not is_finite(s):
+		return 1.0
+	return clampf(s, 0.25, 2.0)
 
 
 func _get_lock_candidates() -> Array[Node3D]:

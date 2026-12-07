@@ -88,12 +88,12 @@ func test_hud_updates_live_keybinds_spirit_flash_and_end_screens() -> void:
 	}, 0.5)
 	assert_false(hud.is_spirit_flashing())
 
-	# Win screen shows exact v0.1 copy and retry emits signal
+	# Win screen shows full ending copy and retry emits signal
 	var retries: Array[int] = [0]
 	hud.retry_requested.connect(func() -> void: retries[0] += 1)
 	hud.show_outcome(NightScript.OUTCOME_WON, 420.0, 4)
 	assert_true(hud.is_end_screen_visible())
-	assert_eq(hud.get_outcome_title(), "Dawn breaks - to be continued (Phase 3)")
+	assert_eq(hud.get_outcome_title(), "Dawn breaks - Yūgure rests")
 	hud.trigger_retry()
 	assert_eq(retries[0], 1)
 	hud.hide_outcome()
@@ -107,6 +107,7 @@ func test_hud_updates_live_keybinds_spirit_flash_and_end_screens() -> void:
 func test_main_scene_win_lose_and_retry_rotates_seed_and_locks_pause() -> void:
 	var MainScene: PackedScene = load("res://scenes/main.tscn") as PackedScene
 	var main: Node3D = MainScene.instantiate()
+	main.progress_path = ""
 	add_child_autofree(main)
 	var first_seed: int = main.run_seed
 	var player: PlayerController = main.get_node("Player") as PlayerController
@@ -145,6 +146,8 @@ func test_main_scene_win_lose_and_retry_rotates_seed_and_locks_pause() -> void:
 	for i: int in range(1, 4):
 		matron.get_mask_part(i).take_hit({"dmg": 40.0, "element": Arsenal.STYLE_MOON})
 	matron.get_hearth_part().take_hit({"dmg": 999.0, "element": Arsenal.STYLE_MOON})
+	assert_eq(matron.brain.phase, MatronBrain.PHASE_EMPTY_HOUSE)
+	matron.get_hearth_part().take_hit({"dmg": 999.0, "element": Arsenal.STYLE_MOON})
 	main._physics_process(1.0 / 60.0)
 	assert_eq(main.night.outcome, NightScript.OUTCOME_WON)
-	assert_eq(hud.get_outcome_title(), "Dawn breaks - to be continued (Phase 3)")
+	assert_eq(hud.get_outcome_title(), "Dawn breaks - Yūgure rests")

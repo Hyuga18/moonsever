@@ -6,6 +6,7 @@ signal hit_landed(event: Dictionary)
 signal area_impact(pos: Vector3, radius: float, impulse: float)
 signal style_switched(active: StringName)
 signal swing_started(element: StringName)
+signal form_cast(style: StringName, form: int)
 signal resonance_window_opened()
 signal parry_landed(reflected: bool)
 signal attack_resolved(outcome: StringName)
@@ -20,6 +21,11 @@ const _WAVE_HALF_WIDTH: float = 1.2
 var arsenal: Arsenal = Arsenal.new()
 var marks: Dictionary = {}
 var light_mult_fn: Callable = Callable()
+var realm_charge_fn: Callable = Callable()
+var damage_mult_fn: Callable = Callable()
+var last_light_fn: Callable = Callable()
+var spirit_gain_mult: float = 1.0
+var realm_gain_mult: float = 1.0
 var resonance_window_mult: float = 1.0
 
 var _player: PlayerController
@@ -47,6 +53,8 @@ var _last_patch_pos: Vector3 = Vector3.ZERO
 var _fire_patches: Array[Dictionary] = []
 var _projectiles: Array[Dictionary] = []
 var _vfx: Array[Dictionary] = []
+var _spark_mesh: BoxMesh
+var _spark_mats: Dictionary = {}
 
 
 func _ready() -> void:
@@ -67,6 +75,8 @@ func reset_state() -> void:
 	_clear_spawned_nodes()
 	arsenal = Arsenal.new()
 	marks.clear()
+	spirit_gain_mult = 1.0
+	realm_gain_mult = 1.0
 	_combo_index = 0
 	_last_swing_start = -100.0
 	_last_swing_duration = 0.0
@@ -153,6 +163,8 @@ func _physics_process(delta: float) -> void:
 	_clear_input_buffer()
 
 	_handle_style_switch(now, want_switch)
+	if _guarding and not Input.is_action_pressed(InputActions.FORM2):
+		_stop_guard()
 	_handle_form1(now, want_form1)
 	_tick_resonance_cue(now)
 	_handle_form2(delta, now)
@@ -186,6 +198,7 @@ func resolve_incoming_attack(
 	var res: StringName = Arsenal.guard_result(now - _guard_start)
 	if res == &"parry":
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 1.1, 0.0), Vector3(1.8, 1.8, 0.2), _GOLD_COLOR, 0.18, _player.facing)
+		_spawn_particle_burst(_player.global_position + Vector3(0.0, 1.1, 0.0), _GOLD_COLOR, 14, 5.8, 0.28)
 		if is_projectile:
 			var spawn_pos: Vector3 = _player.global_position + Vector3(0.0, 1.1, 0.0)
 			var aim_3d := Vector3(_player.facing.x, 0.0, _player.facing.y)
@@ -268,6 +281,7 @@ func _handle_form1(now: float, buffered: bool = false) -> void:
 	_resonance_cue_fired = false
 	_set_glint_visible(false)
 	swing_started.emit(arsenal.active)
+	form_cast.emit(arsenal.active, 1)
 
 	var atk_range: float = Tuning.EMBER_F1_RANGE if is_ember else Tuning.MOON_F1_RANGE
 	var targets: Array[Node3D] = _get_combat_targets()
@@ -275,6 +289,8 @@ func _handle_form1(now: float, buffered: bool = false) -> void:
 
 	var origin := Vector2(_player.global_position.x, _player.global_position.z)
 	var arc_deg: float = Tuning.EMBER_F1_ARC_DEG if is_ember else Tuning.MOON_F1_ARC_DEG
+	if _is_last_light():
+		arc_deg *= Tuning.LAST_LIGHT_ARC_MULT
 	var base_dmg: float = Tuning.EMBER_F1_DMG if is_ember else Tuning.MOON_F1_DMG
 
 	var vfx_color: Color = _GOLD_COLOR if is_res else (_EMBER_COLOR if is_ember else _MOON_COLOR)
@@ -309,6 +325,7 @@ func _fire_moonlight_wave(targets: Array[Node3D], is_res: bool, now: float, hit_
 	var wave_mid: Vector3 = _player.global_position + Vector3(dir.x * (Tuning.MOON_F1_WAVE_LEN * 0.5), 1.0, dir.y * (Tuning.MOON_F1_WAVE_LEN * 0.5))
 	var col: Color = _GOLD_COLOR if is_res else _MOON_COLOR
 	_spawn_box_vfx(wave_mid, Vector3(1.4, 0.12, Tuning.MOON_F1_WAVE_LEN), col, 0.22, dir)
+	_spawn_particle_burst(_player.global_position + Vector3(dir.x * 2.0, 1.0, dir.y * 2.0), col, 10, 5.2, 0.24)
 
 	var landed: bool = false
 	for t: Node3D in targets:
@@ -335,6 +352,7 @@ func _handle_form2(delta: float, now: float) -> void:
 		if Input.is_action_pressed(InputActions.FORM2):
 			if not _guarding:
 				start_guard(now)
+				form_cast.emit(Arsenal.STYLE_MOON, 2)
 			if _guard_mesh != null:
 				_guard_mesh.visible = true
 				var mat: StandardMaterial3D = _guard_mesh.material_override as StandardMaterial3D
@@ -352,7 +370,7 @@ func _handle_form2(delta: float, now: float) -> void:
 		if not _charging_orb:
 			if arsenal.cooldown_left(2, now) > 0.0:
 				return
-			if not _player.stats.infinite_spirit and _player.stats.spirit < Tuning.EMBER_F2_COST:
+			if not _player.stats.infinite_spirit and _player.stats.spirit < arsenal.form_cost(Arsenal.STYLE_EMBER, 2):
 				if Input.is_action_just_pressed(InputActions.FORM2):
 					spirit_refused.emit()
 				return
@@ -381,11 +399,13 @@ func _handle_form2(delta: float, now: float) -> void:
 		)
 		var orb_dmg: float = lerpf(Tuning.EMBER_F2_DMG_MIN, Tuning.EMBER_F2_DMG_MAX, charge_ratio)
 		var aim: Vector2 = _player.facing.normalized()
+		form_cast.emit(Arsenal.STYLE_EMBER, 2)
+		var orb_radius: float = Tuning.EMBER_F2_RADIUS + (Tuning.LAST_LIGHT_EMBER_F2_BONUS_R if _is_last_light() else 0.0)
 		_spawn_projectile(
 			_player.global_position + Vector3(aim.x * 1.1, 1.15, aim.y * 1.1),
 			Vector3(aim.x, 0.0, aim.y) * Tuning.EMBER_F2_SPEED,
 			orb_dmg,
-			Tuning.EMBER_F2_RADIUS,
+			orb_radius,
 			Arsenal.STYLE_EMBER,
 			false,
 		)
@@ -400,16 +420,20 @@ func _handle_form3(now: float, buffered: bool = false) -> void:
 		spirit_refused.emit()
 		return
 	cancel_held_actions()
+	form_cast.emit(arsenal.active, 3)
 	var dir: Vector2 = _player.facing.normalized()
 	if arsenal.active == Arsenal.STYLE_EMBER:
 		_player.dash_to(dir, Tuning.EMBER_F3_DIST, Tuning.EMBER_F3_TIME)
+		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.7, 0.0), _EMBER_COLOR, 12, 4.6, 0.28)
 		_trail_emit_left = Tuning.EMBER_F3_TIME
 		_trail_step_accum = 0.0
 		_has_last_patch = false
 	else:
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 0.9, 0.0), Vector3(0.7, 1.6, 0.7), _MOON_COLOR, 0.2, dir)
+		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.9, 0.0), _MOON_COLOR, 10, 4.4, 0.24)
 		_player.blink_to(dir, Tuning.MOON_F3_DIST)
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 0.9, 0.0), Vector3(0.9, 1.6, 0.9), _GOLD_COLOR, 0.16, dir)
+		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.9, 0.0), _GOLD_COLOR, 10, 4.8, 0.24)
 
 
 func _tick_fire_trail(delta: float, now: float) -> void:
@@ -534,12 +558,42 @@ func _tick_projectiles(delta: float, now: float) -> void:
 			var burst_node: MeshInstance3D = _create_vfx_mesh(burst_sphere, Vector3.ONE, burst_col)
 			burst_node.global_position = pos
 			_vfx.append({"node": burst_node, "remaining": 0.2})
+			_spawn_particle_burst(pos, burst_col, 16, 6.4, 0.30)
 			area_impact.emit(pos, radius, 10.0)
+			var blast_r_sq: float = (radius + 0.55) * (radius + 0.55)
+			var mask_hits: Array[Dictionary] = []
+			var other_hits: Array[Node3D] = []
 			for t: Node3D in targets:
 				if not _is_live_target(t):
 					continue
-				if Vector2(t.global_position.x - pos.x, t.global_position.z - pos.z).length() <= radius + 0.55:
-					_apply_hit(t, dmg, elem, false, refl, now, false, true, false, pos)
+				var dx: float = t.global_position.x - pos.x
+				var dz: float = t.global_position.z - pos.z
+				var d_sq: float = dx * dx + dz * dz
+				if not (d_sq <= blast_r_sq):
+					continue
+				if t is MatronPart and (t as MatronPart).part_kind == &"mask":
+					mask_hits.append({"part": t, "dist_sq": d_sq, "idx": (t as MatronPart).part_index})
+				else:
+					other_hits.append(t)
+			mask_hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				var da: float = float(a["dist_sq"])
+				var db: float = float(b["dist_sq"])
+				if da != db:
+					return da < db
+				return int(a["idx"]) < int(b["idx"])
+			)
+			var max_masks: int = 1 if refl else Tuning.MATRON_MAX_AOE_MASKS
+			var masks_per_boss: Dictionary = {}
+			for mh: Dictionary in mask_hits:
+				var mp: MatronPart = mh["part"] as MatronPart
+				var boss_key: int = mp.owner_boss.get_instance_id() if is_instance_valid(mp.owner_boss) else 0
+				var used: int = int(masks_per_boss.get(boss_key, 0))
+				if used >= max_masks:
+					continue
+				masks_per_boss[boss_key] = used + 1
+				_apply_hit(mp, dmg, elem, false, refl, now, false, true, false, pos)
+			for ot: Node3D in other_hits:
+				_apply_hit(ot, dmg, elem, false, refl, now, false, true, false, pos)
 			if is_instance_valid(mesh):
 				mesh.queue_free()
 			_projectiles.remove_at(i)
@@ -574,8 +628,15 @@ func _apply_hit(
 
 	if light_mult_fn.is_valid():
 		dmg *= float(light_mult_fn.call(_player.global_position, target.global_position))
+	dmg *= _damage_mult()
 
-	_player.stats.gain_spirit(Tuning.SPIRIT_PER_HIT)
+	var sp_mult: float = clampf(spirit_gain_mult, 0.25, 3.0) if is_finite(spirit_gain_mult) else 1.0
+	_player.stats.gain_spirit(Tuning.SPIRIT_PER_HIT * sp_mult)
+	# Charge Realm meter before take_hit so a finishing blow that hits 100% can trigger a Realm Clash.
+	if not is_dot and realm_charge_fn.is_valid():
+		var gain: float = Tuning.REALM_GAIN_SPECIAL if (is_res or triggered_eclipse) else Tuning.REALM_GAIN_HIT
+		var rm_mult: float = clampf(realm_gain_mult, 0.25, 3.0) if is_finite(realm_gain_mult) else 1.0
+		realm_charge_fn.call(gain * rm_mult)
 
 	var weight: Dictionary = CombatFeel.hit_weight(is_heavy, is_res, triggered_eclipse, is_dot)
 	var hitstop: float = float(weight["hitstop"])
@@ -610,8 +671,29 @@ func _apply_hit(
 	}
 	if target.has_method(&"take_hit"):
 		target.call(&"take_hit", event)
+	if not is_dot:
+		var spark_col: Color = _GOLD_COLOR if (is_res or triggered_eclipse) else (_EMBER_COLOR if element == Arsenal.STYLE_EMBER else _MOON_COLOR)
+		var spark_n: int = 16 if triggered_eclipse else (12 if is_res else 7)
+		var hit_pos: Vector3 = event["pos"] as Vector3
+		_spawn_particle_burst(hit_pos + Vector3(0.0, 1.0, 0.0), spark_col, spark_n, 5.2 if triggered_eclipse else 3.8, 0.26)
 	hit_landed.emit(event)
 	return true
+
+
+func apply_realm_ember_tick(center_xz: Vector2, radius: float, tick_dmg: float, now: float) -> int:
+	if _player == null or not center_xz.is_finite() or not is_finite(radius) or radius <= 0.0 or not is_finite(tick_dmg) or tick_dmg <= 0.0:
+		return 0
+	var r_sq: float = radius * radius
+	var hit_count: int = 0
+	for t: Node3D in _get_combat_targets():
+		if not _is_live_target(t):
+			continue
+		var dx: float = t.global_position.x - center_xz.x
+		var dz: float = t.global_position.z - center_xz.y
+		if dx * dx + dz * dz <= r_sq:
+			if _apply_hit(t, tick_dmg, Arsenal.STYLE_EMBER, false, false, now, true, false, false):
+				hit_count += 1
+	return hit_count
 
 
 func _tick_resonance_cue(now: float) -> void:
@@ -734,6 +816,42 @@ func _spawn_box_vfx(pos: Vector3, size: Vector3, col: Color, duration: float, di
 	_vfx.append({"node": inst, "remaining": duration})
 
 
+func _spawn_particle_burst(pos: Vector3, col: Color, amount: int, speed: float, life: float) -> void:
+	if not is_inside_tree() or get_tree() == null:
+		return
+	if _spark_mesh == null:
+		_spark_mesh = BoxMesh.new()
+		_spark_mesh.size = Vector3(0.11, 0.11, 0.11)
+	var p := GPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.amount = maxi(1, amount)
+	p.lifetime = maxf(0.08, life)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var proc := ParticleProcessMaterial.new()
+	proc.direction = Vector3(0.0, 1.0, 0.0)
+	proc.spread = 180.0
+	proc.initial_velocity_min = speed * 0.45
+	proc.initial_velocity_max = speed
+	proc.gravity = Vector3(0.0, -5.2, 0.0)
+	proc.scale_min = 0.65
+	proc.scale_max = 1.25
+	p.process_material = proc
+	p.draw_pass_1 = _spark_mesh
+	var mat_key: String = col.to_html(false)
+	var draw_mat: StandardMaterial3D = _spark_mats.get(mat_key, null) as StandardMaterial3D
+	if draw_mat == null:
+		draw_mat = _make_vfx_material(Color(col.r, col.g, col.b, 0.95))
+		draw_mat.emission_energy_multiplier = 2.6
+		_spark_mats[mat_key] = draw_mat
+	p.material_override = draw_mat
+	var parent_node: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
+	parent_node.add_child(p)
+	p.global_position = pos
+	p.emitting = true
+	_vfx.append({"node": p, "remaining": p.lifetime + 0.08})
+
+
 func _tick_vfx(delta: float) -> void:
 	for i: int in range(_vfx.size() - 1, -1, -1):
 		var entry: Dictionary = _vfx[i]
@@ -743,6 +861,19 @@ func _tick_vfx(delta: float) -> void:
 			if is_instance_valid(n):
 				n.queue_free()
 			_vfx.remove_at(i)
+
+
+func _damage_mult() -> float:
+	if not damage_mult_fn.is_valid():
+		return 1.0
+	var m: float = float(damage_mult_fn.call())
+	return clampf(m, 0.25, 4.0) if is_finite(m) else 1.0
+
+
+func _is_last_light() -> bool:
+	if not last_light_fn.is_valid():
+		return false
+	return bool(last_light_fn.call())
 
 
 func _is_live_target(t: Node3D) -> bool:

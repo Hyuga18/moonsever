@@ -1,6 +1,8 @@
 class_name WailerEnemy
 extends CharacterBody3D
 
+signal defeated(actor: Node3D)
+
 const _IDLE_COLOR := Color(0.09, 0.10, 0.19, 1.0)
 const _EMBER_FLASH := Color(0.96, 0.45, 0.16, 1.0)
 const _MOON_FLASH := Color(0.58, 0.78, 1.0, 1.0)
@@ -14,17 +16,21 @@ var state: StringName = EnemyAI.WAILER_IDLE
 var awake: bool = false
 
 var _cast_t: float = 0.0
+var _dead: bool = false
 var _cd_left: float = 0.0
 var _blind_left: float = 0.0
 var _flash_left: float = 0.0
 var _hitstop_left: float = 0.0
 var _knockback: Vector2 = Vector2.ZERO
+var _vy: float = 0.0
 var _body_mat: StandardMaterial3D
+var _cel_mats: Array[ShaderMaterial] = []
 
 @onready var _visual: Node3D = $Visual
 @onready var _body_mesh: MeshInstance3D = $Visual/Body
 @onready var _telegraph: MeshInstance3D = $TelegraphMesh
 @onready var _label: Label3D = $Label3D
+@onready var _nav_agent: EnemyNavAgent = get_node_or_null("NavAgent") as EnemyNavAgent
 
 
 func _ready() -> void:
@@ -32,7 +38,9 @@ func _ready() -> void:
 	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_PLAYER | Tuning.LAYER_ENEMY
 	add_to_group(&"combat_target")
 	add_to_group(&"enemy")
-	if _body_mesh != null:
+	if _visual != null:
+		_cel_mats = CelMaterials.replace_with_model(_visual, CelMaterials.MODEL_WAILER, "WailerModel", [], 0.020, true, false)
+	if _cel_mats.is_empty() and _body_mesh != null:
 		_body_mat = StandardMaterial3D.new()
 		_body_mat.albedo_color = _IDLE_COLOR
 		_body_mat.roughness = 0.85
@@ -121,22 +129,38 @@ func step_ai(
 	player: PlayerController,
 	in_light: bool,
 	spawner: EnemySpawner,
+	time_scale: float = 1.0,
+	water_scale: float = 1.0,
+	speed_mult: float = 1.0,
+	damage_mult: float = 1.0,
 ) -> void:
 	if is_dead() or not is_instance_valid(player):
 		return
 	if _hitstop_left > 0.0:
 		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
+		if _nav_agent != null:
+			_nav_agent.stop()
 		return
 
+	var ts: float = clampf(time_scale, 0.05, 4.0) if is_finite(time_scale) else 1.0
+	var ws: float = clampf(water_scale, 0.25, 2.0) if is_finite(water_scale) else 1.0
+	var sm: float = clampf(speed_mult, 0.25, 2.5) if is_finite(speed_mult) else 1.0
+	var dm: float = clampf(damage_mult, 0.25, 3.0) if is_finite(damage_mult) else 1.0
+	var move_scale: float = ws * sm
+	var eff_dt: float = delta * ts
+
 	if _blind_left > 0.0:
-		_blind_left = maxf(0.0, _blind_left - delta)
+		_blind_left = maxf(0.0, _blind_left - eff_dt)
 	if _cd_left > 0.0:
-		_cd_left = maxf(0.0, _cd_left - delta)
+		_cd_left = maxf(0.0, _cd_left - eff_dt)
 	if _flash_left > 0.0:
-		_flash_left = maxf(0.0, _flash_left - delta)
-		if _flash_left <= 0.0 and _body_mat != null:
-			_body_mat.albedo_color = _IDLE_COLOR
-			_body_mat.emission_enabled = false
+		_flash_left = maxf(0.0, _flash_left - eff_dt)
+		if _flash_left <= 0.0:
+			if not _cel_mats.is_empty():
+				CelMaterials.clear_flash(_cel_mats)
+			elif _body_mat != null:
+				_body_mat.albedo_color = _IDLE_COLOR
+				_body_mat.emission_enabled = false
 
 	# Keep root node visible so reflected shots and waves hit in the dark; toggle only the visual mesh.
 	var show_mesh: bool = in_light or _flash_left > 0.0
@@ -153,7 +177,7 @@ func step_ai(
 
 	var prev_state: StringName = state
 	if prev_state == EnemyAI.WAILER_CAST:
-		_cast_t += delta
+		_cast_t += eff_dt
 
 	var next_state: StringName = EnemyAI.wailer_next(prev_state, {
 		"hp": stats.hp,
@@ -174,7 +198,7 @@ func step_ai(
 			# Spawn inside the Wailer's capsule and aim in 3D so shots follow slopes and never skip past thin walls.
 			var shot_origin: Vector3 = global_position + Vector3(0.0, 1.3, 0.0)
 			var target_pos: Vector3 = player.global_position + Vector3(0.0, 1.0, 0.0)
-			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin)
+			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin, Tuning.WAILER_SHOT_DMG * dm)
 	elif next_state != EnemyAI.WAILER_CAST or prev_state != EnemyAI.WAILER_CAST:
 		_cast_t = 0.0
 		if next_state == EnemyAI.WAILER_CAST and prev_state != EnemyAI.WAILER_CAST and spawner != null:
@@ -188,24 +212,41 @@ func step_ai(
 			_telegraph.scale = Vector3.ONE * lerpf(0.18, 0.78, frac)
 
 	var move_xz := Vector2.ZERO
+	var used_nav: bool = false
 	if dist > 0.05:
 		var dir: Vector2 = to_player / dist
 		if state == EnemyAI.WAILER_REPOSITION:
+			var move_speed: float = _MOVE_SPEED * move_scale
 			if in_light or dist < Tuning.WAILER_KEEP_MIN:
-				move_xz = -dir * _MOVE_SPEED
+				if _nav_agent != null and _nav_agent.has_active_nav():
+					var limit: float = YugureLayout.FIELD_HALF - 4.0
+					var rx: float = clampf(global_position.x - dir.x * 8.0, -limit, limit)
+					var rz: float = clampf(global_position.z - dir.y * 8.0, -limit, limit)
+					var retreat_goal := Vector3(rx, YugureLayout.height_at(rx, rz), rz)
+					move_xz = _nav_agent.steer(global_position, retreat_goal, -dir, move_speed, eff_dt, ts)
+					used_nav = true
+				else:
+					move_xz = -dir * move_speed
 			elif dist > Tuning.WAILER_KEEP_MAX:
-				move_xz = dir * _MOVE_SPEED
+				if _nav_agent != null and _nav_agent.has_active_nav():
+					move_xz = _nav_agent.steer(global_position, player.global_position, dir, move_speed, eff_dt, ts)
+					used_nav = true
+				else:
+					move_xz = dir * move_speed
 		if state == EnemyAI.WAILER_REPOSITION or state == EnemyAI.WAILER_CAST:
-			_face_dir(dir, delta)
+			_face_dir(dir, eff_dt)
 
-	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * delta))
-	velocity.x = move_xz.x + _knockback.x
-	velocity.z = move_xz.y + _knockback.y
+	if not used_nav and _nav_agent != null:
+		_nav_agent.stop()
+
+	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * eff_dt))
 	if not is_on_floor():
-		velocity.y -= Tuning.PLAYER_GRAVITY * delta
+		_vy -= Tuning.PLAYER_GRAVITY * eff_dt
 	else:
-		velocity.y = 0.0
+		_vy = 0.0
+	velocity = Vector3((move_xz.x + _knockback.x) * ts, _vy * ts, (move_xz.y + _knockback.y) * ts)
 	move_and_slide()
+	_vy = 0.0 if is_on_floor() else (velocity.y / ts)
 
 
 func _face_dir(dir: Vector2, delta: float) -> void:
@@ -217,7 +258,9 @@ func _face_dir(dir: Vector2, delta: float) -> void:
 
 func _flash(col: Color, duration: float) -> void:
 	_flash_left = duration
-	if _body_mat != null:
+	if not _cel_mats.is_empty():
+		CelMaterials.set_flash(_cel_mats, col, 0.92, 1.9)
+	elif _body_mat != null:
 		_body_mat.albedo_color = col
 		_body_mat.emission_enabled = true
 		_body_mat.emission = col
@@ -234,11 +277,17 @@ func _update_label() -> void:
 
 
 func _die() -> void:
+	if _dead:
+		return
+	_dead = true
 	state = EnemyAI.WAILER_DEAD
+	if _nav_agent != null:
+		_nav_agent.disable()
 	if _telegraph != null:
 		_telegraph.visible = false
 	remove_from_group(&"combat_target")
 	remove_from_group(&"enemy")
 	collision_layer = 0
 	collision_mask = 0
+	defeated.emit(self)
 	queue_free()

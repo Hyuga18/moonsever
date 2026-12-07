@@ -102,6 +102,8 @@ const WAILER_CD: float = 3.0
 # Hundred-Mask Matron
 const MATRON_MASKS: int = 6
 const MATRON_MASK_HP: float = 40.0
+const MATRON_MASK_ARC_RADIUS: float = 2.7
+const MATRON_MAX_AOE_MASKS: int = 2
 const MATRON_OPEN_AT: int = 4
 const MATRON_HEARTH_HP: float = 300.0
 const MATRON_LANTERNS: int = 3
@@ -113,10 +115,12 @@ const MATRON_SUMMON_HUSKS: int = 3
 const MATRON_SUMMON_CD: float = 15.0
 
 # World & Night
-const NESTS_COUNT: int = 3
+const NESTS_MIN: int = 4
+const NESTS_MAX: int = 6
 const NESTS_HUSKS: int = 4
 const NESTS_WAILERS: int = 2
 const NESTS_WAKE_DIST: float = 25.0
+const WATER_SPEED_SCALE: float = 0.75
 const NIGHT_LENGTH: float = 600.0
 const NIGHT_BOSS_WAKE_AT: float = 420.0
 
@@ -152,3 +156,103 @@ const HUSK_CIRCLE_MAX: float = 4.2
 const HUSK_CIRCLE_SPEED_SCALE: float = 0.72
 
 const RESONANCE_MULT_PRESETS: Array[float] = [1.0, 1.6, 2.2]
+
+# Realms & Realm Clash (MS-20)
+const REALM_METER_MAX: float = 100.0
+const REALM_GAIN_HIT: float = 6.0
+const REALM_GAIN_SPECIAL: float = 12.0
+const REALM_DURATION: float = 8.0
+const REALM_RADIUS: float = 16.0
+const REALM_EMBER_DPS: float = 14.0
+const REALM_EMBER_TICK: float = 0.5
+const REALM_MOON_SLOW_SCALE: float = 0.35
+
+const CLASH_PROMPT_TIME: float = 1.8
+const CLASH_BAR_TIME: float = 1.5
+const CLASH_SWEET_MIN: float = 0.38
+const CLASH_SWEET_MAX: float = 0.62
+const CLASH_CURSOR_SPEED: float = 1.55
+const CLASH_WIN_STUN: float = 4.0
+const CLASH_WIN_DMG_MULT: float = 1.25
+
+# Matron Phase 3: Empty House (MS-21)
+const MATRON_EMPTY_HOUSE_HP: float = 200.0
+const MATRON_DOOR_LUNGE_DMG: float = 18.0
+const MATRON_DOOR_LUNGE_COUNT: int = 3
+const MATRON_COPY_DMG: float = 20.0
+
+# Run pressure: Dead Shrines, Lantern Oil, Blight Moon & Dawn Power (MS-23)
+const SHRINES_MIN: int = 2
+const SHRINES_MAX: int = 3
+const SHRINE_SAFE_RADIUS: float = 10.0
+const SHRINE_KINDLE_HEAL: float = 35.0
+const SHRINE_SAFE_HEAL_PER_SEC: float = 10.0
+const SHRINE_OIL_REFILL: float = 45.0
+const SHRINE_MOON_SLOW_PER_SHRINE: float = 0.18
+
+const LANTERN_OIL_MAX: float = 100.0
+const LANTERN_OIL_BURN_PER_SEC: float = 0.16
+const LANTERN_OIL_FLARE_COST: float = 12.0
+const LANTERN_OIL_LOW_THRESHOLD: float = 25.0
+
+const DAWN_LAST_LIGHT_T01: float = 0.70
+const DAWN_MAX_DMG_MULT: float = 1.35
+const LAST_LIGHT_SPIRIT_DISCOUNT: float = 0.80
+const LAST_LIGHT_ARC_MULT: float = 1.20
+const LAST_LIGHT_EMBER_F2_BONUS_R: float = 0.8
+
+# World Interaction & Map Discovery (MS-24)
+const INTERACT_RADIUS: float = 4.0
+const DISCOVERY_RADIUS: float = 44.0
+
+# Remaining Blights (MS-25)
+const WARDEN_HP: float = 110.0
+const WARDEN_ARMOR: float = 60.0
+const WARDEN_SPEED: float = 2.6
+const WARDEN_CHARGE_SPEED: float = 10.5
+const WARDEN_CHARGE_DMG: float = 24.0
+const WARDEN_WINDUP: float = 0.85
+const WARDEN_CHARGE_TIME: float = 0.65
+const WARDEN_RECOVER: float = 0.90
+const WARDEN_CHARGE_CD: float = 3.6
+
+const MIMIC_HP: float = 70.0
+const MIMIC_SPEED: float = 4.6
+const MIMIC_AMBUSH_DMG: float = 22.0
+const MIMIC_LUNGE_DMG: float = 14.0
+const MIMIC_TRIGGER_DIST: float = 3.2
+
+const DROWNER_HP: float = 65.0
+const DROWNER_SPEED: float = 3.2
+const DROWNER_PULL_RANGE: float = 13.0
+const DROWNER_PULL_SPEED: float = 4.5
+const DROWNER_PULL_TIME: float = 1.4
+const DROWNER_PULL_CD: float = 3.4
+const DROWNER_STRIKE_DMG: float = 16.0
+
+const SWARM_HP: float = 16.0
+const SWARM_SPEED: float = 5.4
+const SWARM_EXPLODE_RADIUS: float = 2.6
+const SWARM_EXPLODE_DMG: float = 12.0
+const SWARM_PACK_SIZE: int = 4
+
+# Masked Elites (MS-26)
+const ELITE_MASK_HP: float = 65.0
+const ELITE_HP_MULT: float = 1.45
+const ELITE_FLAME_RADIUS: float = 3.2
+const ELITE_FLAME_DMG: float = 12.0
+const ELITE_FLAME_CD: float = 2.8
+const ELITE_SHADOWSTEP_CD: float = 4.5
+const ELITE_IRONHIDE_MULT: float = 0.65
+
+# Embers Economy & Hinomori Hub (MS-26 / MS-27)
+const EMBER_HUSK: int = 4
+const EMBER_WAILER: int = 5
+const EMBER_WARDEN: int = 10
+const EMBER_MIMIC: int = 10
+const EMBER_DROWNER: int = 8
+const EMBER_SWARM: int = 2
+const EMBER_ELITE: int = 25
+const EMBER_NEST_CLEAR: int = 20
+const EMBER_SHRINE: int = 15
+const EMBER_MATRON: int = 100

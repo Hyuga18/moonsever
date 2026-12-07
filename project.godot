@@ -11,8 +11,8 @@ config_version=5
 [application]
 
 config/name="Moonsever: Last Light"
-config/version="0.6.0"
-run/main_scene="res://scenes/main.tscn"
+config/version="0.9.0"
+run/main_scene="res://scenes/hub/hinomori.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [display]
@@ -23,6 +23,11 @@ window/size/viewport_height=720
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/gut/plugin.cfg")
+
+[navigation]
+
+3d/default_cell_size=0.6
+3d/default_cell_height=0.25
 
 [physics]
 

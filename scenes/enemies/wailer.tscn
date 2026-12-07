@@ -1,6 +1,7 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/enemies/wailer.gd" id="1_wailer"]
+[ext_resource type="Script" path="res://scripts/enemies/enemy_nav_agent.gd" id="2_nav"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_wailer"]
 radius = 0.36
@@ -53,3 +54,16 @@ billboard = 1
 modulate = Color(0.76, 0.94, 1, 1)
 text = "Wailer 30"
 font_size = 34
+
+[node name="NavAgent" type="NavigationAgent3D" parent="."]
+script = ExtResource("2_nav")
+repath_interval = 0.22
+path_desired_distance = 0.8
+target_desired_distance = 0.8
+avoidance_enabled = true
+height = 2.2
+radius = 0.5
+neighbor_distance = 6.0
+time_horizon_agents = 0.8
+time_horizon_obstacles = 1.2
+max_speed = 3.6

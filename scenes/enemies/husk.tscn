@@ -1,6 +1,7 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/enemies/husk.gd" id="1_husk"]
+[ext_resource type="Script" path="res://scripts/enemies/enemy_nav_agent.gd" id="2_nav"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_husk"]
 radius = 0.42
@@ -55,3 +56,16 @@ billboard = 1
 modulate = Color(0.92, 0.88, 0.84, 1)
 text = "Husk 40"
 font_size = 34
+
+[node name="NavAgent" type="NavigationAgent3D" parent="."]
+script = ExtResource("2_nav")
+repath_interval = 0.2
+path_desired_distance = 0.7
+target_desired_distance = 0.7
+avoidance_enabled = true
+height = 1.9
+radius = 0.5
+neighbor_distance = 6.0
+time_horizon_agents = 0.8
+time_horizon_obstacles = 1.2
+max_speed = 3.0

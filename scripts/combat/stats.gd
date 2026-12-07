@@ -4,6 +4,7 @@ extends RefCounted
 var hp: float
 var max_hp: float
 var spirit: float
+var max_spirit: float = Tuning.SPIRIT_MAX
 var infinite_spirit: bool = false
 var god_mode: bool = false
 
@@ -12,10 +13,12 @@ func _init(
 	p_hp: float = Tuning.PLAYER_HP,
 	p_max_hp: float = -1.0,
 	p_spirit: float = Tuning.SPIRIT_START,
+	p_max_spirit: float = Tuning.SPIRIT_MAX,
 ) -> void:
 	hp = p_hp
 	max_hp = p_hp if p_max_hp < 0.0 else p_max_hp
 	spirit = p_spirit
+	max_spirit = maxf(1.0, p_max_spirit)
 
 
 func spend(cost: float) -> bool:
@@ -32,7 +35,7 @@ func spend(cost: float) -> bool:
 func gain_spirit(amount: float) -> void:
 	if not is_finite(amount) or amount <= 0.0 or not is_finite(spirit):
 		return
-	spirit = minf(Tuning.SPIRIT_MAX, spirit + amount)
+	spirit = minf(max_spirit, spirit + amount)
 
 
 func damage(amount: float) -> bool:

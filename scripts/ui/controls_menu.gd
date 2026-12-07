@@ -7,10 +7,12 @@ signal resonance_window_changed(mult: float)
 signal sandbox_flag_toggled(key: StringName, enabled: bool)
 signal sandbox_all_toggled(enabled: bool)
 signal sandbox_action_requested(action: StringName)
+signal return_to_hub_requested()
 
 const SANDBOX_ACTION_WAKE_MATRON: StringName = &"wake_matron"
 const SANDBOX_ACTION_SPAWN_HUSK: StringName = &"spawn_husk"
 const SANDBOX_ACTION_SPAWN_WAILER: StringName = &"spawn_wailer"
+const SANDBOX_ACTION_FILL_REALM: StringName = &"fill_realm"
 const SANDBOX_ACTION_RESET_RUN: StringName = &"reset_run"
 
 const _BG_DIM := Color(0.03, 0.045, 0.085, 0.78)
@@ -28,6 +30,8 @@ const _CONFLICT_BG := Color(0.24, 0.10, 0.11, 0.96)
 const _CONFLICT_BORDER := Color(0.88, 0.35, 0.28, 1.0)
 
 var pause_locked: bool = false
+var show_sandbox_button: bool = true
+var show_return_to_hub: bool = true
 
 var _bindings: Dictionary = {}
 var _save_path: String = BindingsStore.CONFIG_PATH
@@ -46,6 +50,7 @@ var _sandbox_box: VBoxContainer
 var _resume_btn: Button
 var _open_controls_btn: Button
 var _open_sandbox_btn: Button
+var _return_hub_btn: Button
 var _conflict_panel: PanelContainer
 var _conflict_label: Label
 var _swap_btn: Button
@@ -183,6 +188,12 @@ func _open_view(target_box: VBoxContainer) -> bool:
 func open_pause() -> void:
 	if not _open_view(_pause_box):
 		return
+	if _resume_btn != null:
+		_resume_btn.text = "Resume Night" if show_return_to_hub else "Resume"
+	if _open_sandbox_btn != null:
+		_open_sandbox_btn.visible = show_sandbox_button
+	if _return_hub_btn != null:
+		_return_hub_btn.visible = show_return_to_hub
 	_resume_btn.grab_focus()
 
 
@@ -528,6 +539,15 @@ func _build_ui() -> void:
 	_open_sandbox_btn.pressed.connect(open_sandbox)
 	_pause_box.add_child(_open_sandbox_btn)
 
+	_return_hub_btn = Button.new()
+	_return_hub_btn.text = "Return to Hinomori"
+	_style_button(_return_hub_btn)
+	_return_hub_btn.pressed.connect(func() -> void:
+		close_menu()
+		return_to_hub_requested.emit()
+	)
+	_pause_box.add_child(_return_hub_btn)
+
 	# Controls view
 	_controls_box = VBoxContainer.new()
 	_controls_box.visible = false
@@ -707,6 +727,7 @@ func _build_ui() -> void:
 
 	var quick_defs: Array[Array] = [
 		["Wake Matron Now", SANDBOX_ACTION_WAKE_MATRON],
+		["Fill Realm", SANDBOX_ACTION_FILL_REALM],
 		["Spawn Husk", SANDBOX_ACTION_SPAWN_HUSK],
 		["Spawn Wailer", SANDBOX_ACTION_SPAWN_WAILER],
 		["Reset Run", SANDBOX_ACTION_RESET_RUN],

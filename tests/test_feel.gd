@@ -100,9 +100,9 @@ func test_resonance_window_setting_widens_window_and_persists_safely() -> void:
 	f.close()
 	assert_almost_eq(FeelScript.load_resonance_mult(_TEST_SETTINGS_PATH), 1.0, 0.001)
 
-	# Handles UTF-8 BOM, CRLF, wrong section ignored, and duplicate key last-write-wins.
+	# Handles UTF-8 BOM on [combat] line 0, CRLF, duplicate key last-write-wins, and trailing wrong section ignored.
 	var f2: FileAccess = FileAccess.open(_TEST_SETTINGS_PATH, FileAccess.WRITE)
-	f2.store_string("\uFEFF[other]\r\nresonance_window_mult=2.2\r\n[combat]\r\nresonance_window_mult=1.6\r\nresonance_window_mult=2.2\r\n")
+	f2.store_string("\uFEFF[combat]\r\nresonance_window_mult=1.6\r\nresonance_window_mult=2.2\r\n[other]\r\nresonance_window_mult=1.0\r\n")
 	f2.close()
 	assert_almost_eq(FeelScript.load_resonance_mult(_TEST_SETTINGS_PATH), 2.2, 0.001)
 
@@ -145,6 +145,7 @@ func test_husk_attack_tokens_cap_at_two_preserve_holders_and_promote_nearest() -
 
 func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> void:
 	var main: Node3D = MainScene.instantiate() as Node3D
+	main.progress_path = ""
 	add_child_autofree(main)
 	await get_tree().process_frame
 	main._settings_path = _TEST_SETTINGS_PATH
@@ -261,7 +262,7 @@ func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> v
 	assert_false(target_husk.is_in_hitstop(), "0.035 scaled at 0.5x is 0.07 real seconds")
 	assert_false(matron.is_in_hitstop())
 
-	# Hitstop clears external_pull and buffers DODGE / FORM1 presses for the first unfreeze tick.
+	# Hitstop clears external_pull and buffers DODGE press for the first unfreeze tick.
 	player._hitstop_left = 0.02
 	player.external_pull = Vector2(15.0, 0.0)
 	Input.action_press(InputActions.DODGE)

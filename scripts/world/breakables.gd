@@ -69,20 +69,36 @@ func add_prop(kind: StringName, pos: Vector3, rot_y: float = 0.0) -> StaticBody3
 
 	var col := CollisionShape3D.new()
 	var box_shape := BoxShape3D.new()
-	box_shape.size = spec["collider_size"] as Vector3
+	var col_size: Vector3 = spec["collider_size"] as Vector3
+	box_shape.size = col_size
 	col.shape = box_shape
 	col.position = spec["collider_offset"] as Vector3
 	body.add_child(col)
 
+	var obs := NavigationObstacle3D.new()
+	obs.name = "NavObstacle"
+	obs.avoidance_enabled = true
+	obs.affect_navigation_mesh = false
+	obs.height = col_size.y
+	obs.radius = float(spec["radius"])
+	body.add_child(obs)
+
 	var pieces: Array[Dictionary] = spec["pieces"] as Array[Dictionary]
-	for p: Dictionary in pieces:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = p["size"] as Vector3
-		mi.mesh = bm
-		mi.position = p["offset"] as Vector3
-		mi.material_override = _materials[p["mat"]] as Material
-		body.add_child(mi)
+	var model_path: String = String(spec.get("model", ""))
+	var model: Node3D = CelMaterials.load_model(model_path) if not model_path.is_empty() else null
+	if model != null:
+		model.name = "PropModel"
+		body.add_child(model)
+		CelMaterials.apply_to_tree(model, 0.015, true, true)
+	else:
+		for p: Dictionary in pieces:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = p["size"] as Vector3
+			mi.mesh = bm
+			mi.position = p["offset"] as Vector3
+			mi.material_override = _materials[p["mat"]] as Material
+			body.add_child(mi)
 
 	add_child(body)
 	_props.append({
@@ -91,8 +107,22 @@ func add_prop(kind: StringName, pos: Vector3, rot_y: float = 0.0) -> StaticBody3
 		"center_offset": spec["collider_offset"] as Vector3,
 		"radius": float(spec["radius"]),
 		"pieces": pieces,
+		"chunk": YugureLayout.chunk_of(Vector2(pos.x, pos.z)),
 	})
 	return body
+
+
+func update_chunk_visibility(active_flags: PackedByteArray, grid: int) -> void:
+	if active_flags.size() < grid * grid:
+		return
+	for entry: Dictionary in _props:
+		var body: StaticBody3D = entry.get("body", null) as StaticBody3D
+		if not is_instance_valid(body) or body.is_queued_for_deletion():
+			continue
+		var c: Vector2i = entry["chunk"] as Vector2i
+		var idx: int = c.y * grid + c.x
+		if idx >= 0 and idx < active_flags.size():
+			body.visible = active_flags[idx] != 0
 
 
 func hit_at(origin: Vector3, radius: float, impulse: float) -> int:
@@ -179,6 +209,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 			{"offset": Vector3(0.0, 1.88, 0.0), "size": Vector3(0.88, 0.28, 0.88), "mat": &"stone"},
 		]
 		return {
+			"model": CelMaterials.MODEL_STONE_LANTERN,
 			"collider_size": Vector3(0.88, 2.0, 0.88),
 			"collider_offset": Vector3(0.0, 1.0, 0.0),
 			"radius": 0.65,
@@ -192,6 +223,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 			{"offset": Vector3(0.0, 0.6, 0.0), "size": Vector3(1.42, 1.0, 0.08), "mat": &"paper"},
 		]
 		return {
+			"model": CelMaterials.MODEL_PAPER_DOOR,
 			"collider_size": Vector3(1.75, 2.4, 0.22),
 			"collider_offset": Vector3(0.0, 1.2, 0.0),
 			"radius": 1.0,
@@ -205,6 +237,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 		{"offset": Vector3(0.0, 0.36, 0.0), "size": Vector3(2.4, 0.16, 0.12), "mat": &"wood"},
 	]
 	return {
+		"model": CelMaterials.MODEL_FENCE,
 		"collider_size": Vector3(2.5, 1.15, 0.3),
 		"collider_offset": Vector3(0.0, 0.575, 0.0),
 		"radius": 1.25,
@@ -215,24 +248,7 @@ func _prop_spec(kind: StringName) -> Dictionary:
 func _ensure_materials() -> void:
 	if not _materials.is_empty():
 		return
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.28, 0.21, 0.16, 1.0)
-	wood.roughness = 0.88
-	_materials[&"wood"] = wood
-
-	var stone := StandardMaterial3D.new()
-	stone.albedo_color = Color(0.36, 0.39, 0.44, 1.0)
-	stone.roughness = 0.92
-	_materials[&"stone"] = stone
-
-	var paper := StandardMaterial3D.new()
-	paper.albedo_color = Color(0.84, 0.81, 0.74, 1.0)
-	paper.roughness = 0.78
-	_materials[&"paper"] = paper
-
-	var glow := StandardMaterial3D.new()
-	glow.albedo_color = Color(0.95, 0.68, 0.32, 1.0)
-	glow.emission_enabled = true
-	glow.emission = Color(0.95, 0.64, 0.24, 1.0)
-	glow.emission_energy_multiplier = 1.6
-	_materials[&"glow"] = glow
+	_materials[&"wood"] = CelMaterials.make_cel_or_standard(Color(0.29, 0.23, 0.16, 1.0), Color.BLACK, 0.0, 0.012, true, 0.88)
+	_materials[&"stone"] = CelMaterials.make_cel_or_standard(Color(0.23, 0.24, 0.29, 1.0), Color.BLACK, 0.0, 0.012, true, 0.92)
+	_materials[&"paper"] = CelMaterials.make_cel_or_standard(Color(0.84, 0.81, 0.74, 1.0), Color(0.84, 0.81, 0.74, 1.0), 0.12, 0.01, false, 0.78)
+	_materials[&"glow"] = CelMaterials.make_cel_or_standard(Color(1.0, 0.89, 0.62, 1.0), Color(1.0, 0.68, 0.26, 1.0), 1.9, 0.0, false, 0.85)
