@@ -168,6 +168,39 @@ func test_hinomori_hub_lights_lanterns_opens_stalls_and_runs_upgrades_and_depart
 	assert_true(hub.depart_to_yugure(true))
 
 
+class _DetachingHub extends HinomoriHub:
+	var departed: bool = false
+
+	func depart_to_yugure(_dry_run: bool = false) -> bool:
+		departed = true
+		if get_parent() != null:
+			get_parent().remove_child(self)
+		return true
+
+
+func test_hinomori_hub_interact_at_gate_handles_scene_detach_without_null_viewport() -> void:
+	var hub: Node3D = HubScene.instantiate() as Node3D
+	hub.set_script(_DetachingHub)
+	hub.progress_path = _TEST_PROGRESS_PATH
+	hub._settings_path = _TEST_SETTINGS_PATH
+	add_child(hub)
+	await get_tree().physics_frame
+
+	var player: PlayerController = hub.get_node("Player") as PlayerController
+	var gate_pos: Vector2 = hub.get_station_position(&"gate")
+	player.global_position = Vector3(gate_pos.x, 0.05, gate_pos.y + 1.5)
+	hub._physics_process(0.016)
+
+	var ev := InputEventAction.new()
+	ev.action = InputActions.INTERACT
+	ev.pressed = true
+	hub._unhandled_input(ev)
+
+	assert_true(hub.departed, "Pressing Interact at the Departure Gate must invoke depart_to_yugure")
+	assert_false(hub.is_inside_tree(), "Simulated change_scene_to_file detaches hub before _unhandled_input finishes")
+	hub.free()
+
+
 func test_main_scene_applies_upgrades_meal_blood_moon_and_persists_embers_on_death_and_win() -> void:
 	var seed_store := ProgressStore.new(_TEST_PROGRESS_PATH)
 	seed_store.add_embers(120)

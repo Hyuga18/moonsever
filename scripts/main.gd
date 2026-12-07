@@ -41,6 +41,9 @@ var _nearest_interact: Dictionary = {}
 var _bm_mods: Dictionary = BloodMoonRules.modifiers(0)
 var _end_persisted: bool = false
 var _sandbox_used: bool = false
+var _style_offer_shown: bool = false
+var _pending_style_offer: StringName = &""
+var _env_hazard_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -69,6 +72,7 @@ func _ready() -> void:
 			_forms.resonance_window_opened.connect(_on_resonance_window_opened)
 			_forms.parry_landed.connect(_on_parry_landed)
 			_forms.attack_resolved.connect(_on_attack_resolved)
+			_forms.element_impact.connect(_on_element_impact)
 			if _hud != null:
 				_forms.spirit_refused.connect(_hud.flash_spirit_refused)
 		if _lantern != null:
@@ -97,6 +101,7 @@ func _ready() -> void:
 		_controls_menu.sandbox_flag_toggled.connect(_on_sandbox_flag_toggled)
 		_controls_menu.sandbox_all_toggled.connect(_on_sandbox_all_toggled)
 		_controls_menu.sandbox_action_requested.connect(_on_sandbox_action_requested)
+		_controls_menu.sandbox_styles_changed.connect(_on_sandbox_styles_changed)
 		_controls_menu.return_to_hub_requested.connect(_return_to_hinomori)
 		_controls_menu.menu_closed.connect(_on_menu_closed)
 		if _hud != null:
@@ -115,6 +120,7 @@ func _ready() -> void:
 
 	if _interact_overlay != null:
 		_interact_overlay.blessing_chosen.connect(_on_blessing_chosen)
+		_interact_overlay.style_offer_chosen.connect(_on_style_offer_chosen)
 		_interact_overlay.closed.connect(_on_sub_overlay_closed)
 
 	if _matron != null:
@@ -131,6 +137,9 @@ func start_run(seed_value: int) -> void:
 	run_embers = 0
 	_end_persisted = false
 	_sandbox_used = sandbox.is_any_active()
+	_style_offer_shown = false
+	_pending_style_offer = &""
+	_env_hazard_accum = 0.0
 	_sandbox_spawn_seq = 0
 	_time_since_combat = 0.0
 	_nearest_interact.clear()
@@ -224,6 +233,8 @@ func _physics_process(delta: float) -> void:
 		var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
 		if _field != null:
 			_field.update_active_chunks(player_xz, night.boss_awake)
+			_field.tick_environment(delta)
+			_step_environment_hazards(delta)
 			if _field.interactables != null:
 				_field.interactables.update_discovery(player_xz)
 				_nearest_interact = _field.interactables.nearest_interactable(player_xz)
@@ -301,6 +312,32 @@ func _on_area_impact(pos: Vector3, radius: float, impulse: float) -> void:
 		_field.breakables.hit_at(pos, radius, impulse)
 
 
+func _on_element_impact(element: StringName, pos: Vector3, radius: float) -> void:
+	if _field != null:
+		_field.apply_element_impact(element, pos, radius)
+
+
+func _step_environment_hazards(delta: float) -> void:
+	if _field == null or _enemy_spawner == null or _forms == null or _player == null:
+		return
+	var env_r: EnvironmentRules = _field.env_rules
+	if env_r.burning_cells.is_empty() and env_r.ice_patches.is_empty() and env_r.shock_zones.is_empty():
+		_env_hazard_accum = 0.0
+		return
+	_env_hazard_accum += delta
+	if _env_hazard_accum < Tuning.ENV_TICK:
+		return
+	_env_hazard_accum -= Tuning.ENV_TICK
+	var now: float = _player.sim_time
+	for enemy: Node3D in _enemy_spawner.get_live_enemies():
+		var pos_xz := Vector2(enemy.global_position.x, enemy.global_position.z)
+		var is_drowner: bool = (enemy is BlightActor and (enemy as BlightActor).kind == BlightRules.KIND_DROWNER)
+		var haz: Dictionary = env_r.enemy_hazard_at(pos_xz, is_drowner, _field.water_zones)
+		if haz.is_empty():
+			continue
+		_forms.apply_environment_hit(enemy, float(haz["dmg"]), haz["element"] as StringName, now)
+
+
 func _on_player_swing_started(_element: StringName) -> void:
 	if _sfx != null:
 		_sfx.play(&"slash", 0.07, -6.0)
@@ -312,6 +349,8 @@ func _on_player_form_cast(style: StringName, form: int) -> void:
 
 
 func _on_player_hit_landed(event: Dictionary) -> void:
+	if bool(event.get("env", false)):
+		return
 	_time_since_combat = 0.0
 	if bool(event.get("dot", false)):
 		return
@@ -319,7 +358,8 @@ func _on_player_hit_landed(event: Dictionary) -> void:
 	if shake > 0.0 and _player != null and _player.camera_rig != null:
 		_player.camera_rig.add_shake(shake)
 	if _sfx != null:
-		if bool(event.get("eclipse", false)):
+		var rx: StringName = event.get("reaction", &"") as StringName
+		if bool(event.get("eclipse", false)) or rx != &"":
 			_sfx.play(&"eclipse", 0.03, -2.5)
 		else:
 			_sfx.play(&"impact", 0.06, -4.0)
@@ -375,7 +415,8 @@ func _enemy_hp_mult() -> float:
 
 
 func _matron_time_scale(pos_xz: Vector2) -> float:
-	return realm.enemy_time_scale(pos_xz) * float(_bm_mods.get("matron_speed_mult", 1.0))
+	var status_s: float = _forms.target_time_scale(_matron) if (_forms != null and _matron != null) else 1.0
+	return realm.enemy_time_scale(pos_xz) * float(_bm_mods.get("matron_speed_mult", 1.0)) * status_s
 
 
 func _save_progress() -> void:
@@ -452,6 +493,24 @@ func _on_blessing_chosen(blessing_id: StringName) -> void:
 			_player.stats.gain_spirit(25.0)
 	_sync_pressure_modifiers()
 	_sync_hud(0.0)
+	if _pending_style_offer != &"" and _interact_overlay != null and _forms != null:
+		var offered: StringName = _pending_style_offer
+		_pending_style_offer = &""
+		if _controls_menu != null:
+			_controls_menu.pause_locked = true
+		_interact_overlay.open_style_offer(offered, _forms.arsenal.carried)
+
+
+func _on_style_offer_chosen(slot: int, style_id: StringName) -> void:
+	if _forms == null:
+		return
+	if slot == 0 or slot == 1:
+		if _forms.arsenal.replace_slot(slot, style_id):
+			_forms.cancel_held_actions()
+			_forms.reset_swing_state()
+			if _controls_menu != null:
+				_controls_menu.sync_sandbox_styles(_forms.arsenal.carried)
+	_sync_hud(0.0)
 
 
 func try_interact() -> bool:
@@ -482,6 +541,10 @@ func try_interact() -> bool:
 		if _sfx != null:
 			_sfx.play(&"realm_open", 0.04, -3.5)
 		var choices: Array[Dictionary] = NightPressure.roll_shrine_choices(run_seed, sh_idx)
+		if pressure.shrines_kindled == 1 and not _style_offer_shown and _forms != null:
+			_style_offer_shown = true
+			var pool: Array[StringName] = Arsenal.IMPLEMENTED_STYLES if sandbox.all_styles else progress.unlocked_styles
+			_pending_style_offer = Arsenal.roll_style_offer(run_seed, pool, _forms.arsenal.carried)
 		if _interact_overlay != null:
 			if _controls_menu != null:
 				_controls_menu.pause_locked = true
@@ -592,6 +655,8 @@ func try_activate_realm() -> bool:
 	var center := Vector2(_player.global_position.x, _player.global_position.z)
 	if not realm.activate(_forms.arsenal.active, center):
 		return false
+	if realm.active_style == Arsenal.STYLE_FROST:
+		_on_element_impact(Arsenal.STYLE_FROST, _player.global_position, Tuning.REALM_RADIUS)
 	_sync_realm_visual()
 	if _sfx != null:
 		_sfx.play(&"realm_open", 0.03, -3.0)
@@ -627,12 +692,19 @@ func _step_realm_and_clash(delta: float) -> void:
 	elif Input.is_action_just_pressed(InputActions.REALM):
 		try_activate_realm()
 
-	var ember_ticks: int = realm.tick(delta)
-	if ember_ticks > 0 and _forms != null and _player != null:
-		var tick_dmg: float = Tuning.REALM_EMBER_DPS * Tuning.REALM_EMBER_TICK
+	var tick_style: StringName = realm.active_style
+	var tick_center: Vector2 = realm.center_xz
+	var realm_ticks: int = realm.tick(delta)
+	if realm_ticks > 0 and tick_style != &"" and _forms != null and _player != null:
 		var prev_phase: StringName = _matron.brain.phase if _matron != null else &""
-		for _t: int in range(ember_ticks):
-			_forms.apply_realm_ember_tick(realm.center_xz, Tuning.REALM_RADIUS, tick_dmg, _player.sim_time)
+		for _t: int in range(realm_ticks):
+			if tick_style == Arsenal.STYLE_EMBER:
+				var tick_dmg: float = Tuning.REALM_EMBER_DPS * Tuning.REALM_EMBER_TICK
+				_forms.apply_realm_ember_tick(tick_center, Tuning.REALM_RADIUS, tick_dmg, _player.sim_time)
+			elif tick_style == Arsenal.STYLE_STORM:
+				_forms.apply_realm_storm_tick(tick_center, Tuning.REALM_RADIUS, Tuning.REALM_STORM_DMG, _player.sim_time)
+			elif tick_style == Arsenal.STYLE_FROST:
+				_forms.apply_realm_frost_tick(tick_center, Tuning.REALM_RADIUS, Tuning.REALM_FROST_DMG, _player.sim_time)
 			if _matron != null and _matron.brain.phase != prev_phase and _matron.brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
 				break
 	_sync_realm_visual()
@@ -692,7 +764,8 @@ func _sync_realm_visual() -> void:
 	var gy: float = YugureField.height_at(realm.center_xz.x, realm.center_xz.y)
 	_realm_visual.global_position = Vector3(realm.center_xz.x, gy, realm.center_xz.y)
 	var fade: float = clampf(realm.active_left / 1.0, 0.2, 1.0)
-	var col: Color = Color(0.96, 0.44, 0.16, 1.0) if realm.active_style == Arsenal.STYLE_EMBER else Color(0.55, 0.80, 1.0, 1.0)
+	var base_col: Color = Arsenal.style_color(realm.active_style)
+	var col := Color(base_col.r, base_col.g, base_col.b, 1.0)
 	if _realm_wall_mat != null:
 		_realm_wall_mat.albedo_color = Color(col.r, col.g, col.b, 0.12 * fade)
 		_realm_wall_mat.emission = col
@@ -725,6 +798,8 @@ func _apply_sandbox_state(refill_active: bool) -> void:
 				_refill_sandbox_resource(key)
 	if _controls_menu != null:
 		_controls_menu.sync_sandbox(sandbox.to_dict())
+		if _forms != null:
+			_controls_menu.sync_sandbox_styles(_forms.arsenal.carried)
 	_sync_hud(0.0)
 
 
@@ -762,6 +837,23 @@ func _on_sandbox_all_toggled(enabled: bool) -> void:
 	_apply_sandbox_state(enabled)
 	if _controls_menu != null:
 		_controls_menu.set_sandbox_status("All sandbox toggles ON." if enabled else "All sandbox toggles OFF.")
+
+
+func _on_sandbox_styles_changed(first: StringName, second: StringName) -> void:
+	if _forms == null:
+		return
+	if not _forms.arsenal.set_carried(first, second):
+		return
+	_sandbox_used = true
+	_forms.cancel_held_actions()
+	_forms.reset_swing_state()
+	if _controls_menu != null:
+		_controls_menu.sync_sandbox_styles(_forms.arsenal.carried)
+		_controls_menu.set_sandbox_status("Carried Styles: %s + %s." % [
+			Arsenal.display_name(first),
+			Arsenal.display_name(second),
+		])
+	_sync_hud(0.0)
 
 
 func _on_sandbox_action_requested(action: StringName) -> void:
@@ -856,12 +948,13 @@ func _sync_hud(delta: float) -> void:
 	if _hud == null or _player == null:
 		return
 	var active_style: StringName = _forms.arsenal.active if _forms != null else Arsenal.STYLE_EMBER
+	var carried_styles: Array[StringName] = _forms.arsenal.carried if _forms != null else [Arsenal.STYLE_EMBER, Arsenal.STYLE_MOON]
 	var now: float = _player.sim_time
 	var cds: Array[float] = [0.0, 0.0, 0.0]
 	var cd_maxs: Array[float] = [
-		Tuning.EMBER_F1_SWING if active_style == Arsenal.STYLE_EMBER else Tuning.MOON_F1_SWING,
-		Tuning.EMBER_F2_CD if active_style == Arsenal.STYLE_EMBER else 0.0,
-		Tuning.EMBER_F3_CD if active_style == Arsenal.STYLE_EMBER else Tuning.MOON_F3_CD,
+		Arsenal.form1_swing(active_style),
+		0.0,
+		0.0,
 	]
 	if _forms != null:
 		cds[1] = _forms.arsenal.cooldown_left(2, now)
@@ -876,6 +969,7 @@ func _sync_hud(delta: float) -> void:
 		"spirit": _player.stats.spirit,
 		"max_spirit": _player.stats.max_spirit,
 		"active_style": active_style,
+		"carried_styles": carried_styles,
 		"cd": cds,
 		"cd_max": cd_maxs,
 		"flare_charges": _lantern.rules.charges if _lantern != null else 0,

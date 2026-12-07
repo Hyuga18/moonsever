@@ -38,6 +38,16 @@ const REALM_MOON_HORIZON := Color(0x1f3e6eff)
 const REALM_MOON_FOG := Color(0x183058ff)
 const REALM_MOON_MOON := Color(0xb8dcffff)
 
+const REALM_STORM_TOP := Color(0x0b0824ff)
+const REALM_STORM_HORIZON := Color(0x3a2e78ff)
+const REALM_STORM_FOG := Color(0x28205cff)
+const REALM_STORM_MOON := Color(0xd2c4ffff)
+
+const REALM_FROST_TOP := Color(0x061a28ff)
+const REALM_FROST_HORIZON := Color(0x286e88ff)
+const REALM_FROST_FOG := Color(0x1c5268ff)
+const REALM_FROST_MOON := Color(0xbef4ffff)
+
 const REALM_HOUSE_TOP := Color(0x15120eff)
 const REALM_HOUSE_HORIZON := Color(0x4a3a28ff)
 const REALM_HOUSE_FOG := Color(0x2b2418ff)
@@ -81,6 +91,16 @@ func set_night_time(t01: float) -> void:
 			sky_horizon = sky_horizon.lerp(REALM_MOON_HORIZON, w)
 			fog_col = fog_col.lerp(REALM_MOON_FOG, w)
 			moon_col = moon_col.lerp(REALM_MOON_MOON, w)
+		elif _realm_kind == Arsenal.STYLE_STORM:
+			sky_top = sky_top.lerp(REALM_STORM_TOP, w)
+			sky_horizon = sky_horizon.lerp(REALM_STORM_HORIZON, w)
+			fog_col = fog_col.lerp(REALM_STORM_FOG, w)
+			moon_col = moon_col.lerp(REALM_STORM_MOON, w)
+		elif _realm_kind == Arsenal.STYLE_FROST:
+			sky_top = sky_top.lerp(REALM_FROST_TOP, w)
+			sky_horizon = sky_horizon.lerp(REALM_FROST_HORIZON, w)
+			fog_col = fog_col.lerp(REALM_FROST_FOG, w)
+			moon_col = moon_col.lerp(REALM_FROST_MOON, w)
 		elif _realm_kind == &"empty_house":
 			sky_top = sky_top.lerp(REALM_HOUSE_TOP, w)
 			sky_horizon = sky_horizon.lerp(REALM_HOUSE_HORIZON, w)

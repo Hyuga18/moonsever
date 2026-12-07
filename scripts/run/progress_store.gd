@@ -171,6 +171,10 @@ static func is_valid_style_id(id: StringName) -> bool:
 	return false
 
 
+static func is_style_teachable(id: StringName) -> bool:
+	return is_valid_style_id(id) and Arsenal.is_implemented(id)
+
+
 static func is_valid_charm_id(id: StringName) -> bool:
 	for entry: Dictionary in CHARM_CATALOG:
 		if (entry["id"] as StringName) == id:
@@ -269,7 +273,7 @@ func has_style(id: StringName) -> bool:
 
 
 func unlock_style(id: StringName) -> bool:
-	if not is_valid_style_id(id) or has_style(id) or not has_survivor(&"monk"):
+	if not is_style_teachable(id) or has_style(id) or not has_survivor(&"monk"):
 		return false
 	if not spend_embers(STYLE_UNLOCK_COST):
 		return false

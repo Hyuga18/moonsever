@@ -4,6 +4,7 @@ const PlayerScene := preload("res://scenes/player/player.tscn")
 const HuskScene := preload("res://scenes/enemies/husk.tscn")
 const WailerScene := preload("res://scenes/enemies/wailer.tscn")
 const FieldScene := preload("res://scenes/world/field.tscn")
+const MatronScene := preload("res://scenes/boss/matron.tscn")
 
 const ALL_MODELS: Array[String] = [
 	CelMaterials.MODEL_TOYA,
@@ -15,6 +16,24 @@ const ALL_MODELS: Array[String] = [
 	CelMaterials.MODEL_FENCE,
 	CelMaterials.MODEL_PAPER_DOOR,
 	CelMaterials.MODEL_TORII,
+	CelMaterials.MODEL_MATRON_BODY,
+	CelMaterials.MODEL_MATRON_MASK_WEEPING,
+	CelMaterials.MODEL_MATRON_MASK_SMILING,
+	CelMaterials.MODEL_MATRON_MASK_CHILD,
+	CelMaterials.MODEL_MATRON_RIB,
+	CelMaterials.MODEL_MATRON_RIB_LEFT,
+	CelMaterials.MODEL_MATRON_HEARTH,
+	CelMaterials.MODEL_MATRON_LANTERN,
+	CelMaterials.MODEL_CHABUDAI_TABLE,
+	CelMaterials.MODEL_SHOJI_WALL,
+	CelMaterials.MODEL_TORN_LANTERN,
+	CelMaterials.MODEL_BLACKENED_FRAME,
+	CelMaterials.MODEL_WARDEN,
+	CelMaterials.MODEL_MIMIC,
+	CelMaterials.MODEL_MIMIC_DISGUISE,
+	CelMaterials.MODEL_DROWNER,
+	CelMaterials.MODEL_SWARMLING,
+	CelMaterials.MODEL_ELITE_MASK,
 ]
 
 
@@ -34,7 +53,7 @@ func _count_mesh_surfaces(root: Node) -> int:
 	return total
 
 
-func test_all_nine_glb_assets_and_cel_shaders_load_cleanly() -> void:
+func test_all_glb_assets_and_cel_shaders_load_cleanly() -> void:
 	var cel_shader: Shader = CelMaterials.get_cel_shader()
 	var outline_shader: Shader = CelMaterials.get_outline_shader()
 	assert_not_null(cel_shader, "spatial_toon_cel.gdshader should load")
@@ -123,3 +142,85 @@ func test_field_mounts_torii_gates_and_sky_realm_tint_shifts_fog() -> void:
 	sky_ctrl.set_realm_tint(&"", 0.0)
 	sky_ctrl.set_night_time(0.5)
 	assert_almost_eq(env.fog_light_color.r, base_fog.r, 0.001)
+
+
+func test_matron_and_empty_house_mount_modular_blender_models() -> void:
+	var player: PlayerController = PlayerScene.instantiate() as PlayerController
+	add_child_autofree(player)
+	var matron: MatronBoss = MatronScene.instantiate() as MatronBoss
+	add_child_autofree(matron)
+	matron.setup(player, player.get_node("FormRunner") as FormRunner, null, 7)
+	var body_model: Node3D = matron.get_node_or_null("Rig/MatronBodyModel") as Node3D
+	assert_not_null(body_model)
+	assert_almost_eq(body_model.rotation.y, PI, 0.001, "MatronBodyModel rotates PI onto +Z rig")
+	assert_not_null(matron.get_node_or_null("Rig/Hearth/HearthModel"))
+	var mask0_model: Node3D = matron.get_node_or_null("Rig/Mask0/MaskModel") as Node3D
+	assert_not_null(mask0_model)
+	assert_almost_eq(mask0_model.rotation.y, PI, 0.001)
+	for ri: int in range(6):
+		var rp: Node3D = matron.get_node_or_null("Rig/RibPivot%d" % ri) as Node3D
+		assert_not_null(rp)
+		assert_not_null(rp.get_node_or_null("RibModel"))
+		assert_gt(rp.scale.x, 0.0, "Positive scale avoids inverted backface culling on left ribs")
+		assert_gt(absf(rp.rotation.y), 0.30, "Closed GLB ribs stay parted instead of overlapping")
+	for li: int in range(3):
+		var lm: Node = matron.get_node_or_null("Rig/LanternModel%d" % li)
+		assert_not_null(lm, "Missing Matron lantern %d" % li)
+		var core: MeshInstance3D = lm.find_child("EmberCore", true, false) as MeshInstance3D
+		assert_not_null(core, "Lantern %d missing EmberCore slot" % li)
+		assert_not_null(core.get_surface_override_material(0), "Lantern %d EmberCore bound for Phase 2 glow" % li)
+	assert_not_null(matron.get_node_or_null("EmptyHouseRig/FusumaDoor0/ShojiWallModel"))
+	assert_not_null(matron.get_node_or_null("EmptyHouseRig/SideDiningTable/ChabudaiModel"))
+	assert_not_null(matron.get_node_or_null("EmptyHouseRig/HangingLantern0"))
+	assert_not_null(matron.get_node_or_null("EmptyHouseRig/BlackenedFrame0"))
+
+	# Mask hit-flash updates cel shader uniforms cleanly, and DoorLungeMask faces travel dir (-Z).
+	matron.wake()
+	matron.get_mask_part(0).take_hit({"dmg": 5.0, "element": Arsenal.STYLE_EMBER})
+	var mask0_mats: Array[ShaderMaterial] = matron._mask_cel_mats[0] as Array[ShaderMaterial]
+	assert_gt(mask0_mats.size(), 0)
+	assert_gt(float(mask0_mats[0].get_shader_parameter(&"flash_amount")), 0.5)
+
+	player.global_position = Vector3.ZERO
+	matron._spawn_door_lunge(0.0)
+	assert_eq(matron._door_lunges.size(), 1)
+	var lunge_node: Node3D = matron._door_lunges[0]["node"] as Node3D
+	var lunge_dir: Vector2 = matron._door_lunges[0]["dir"] as Vector2
+	var forward_3d: Vector3 = -lunge_node.global_transform.basis.z
+	var forward_2d := Vector2(forward_3d.x, forward_3d.z).normalized()
+	assert_gt(forward_2d.dot(lunge_dir), 0.99, "DoorLungeMask -Z front must align with lunge travel direction")
+	matron._clear_door_lunges()
+
+
+func test_blight_actors_mount_models_and_toggle_armor_disguise_and_elite_mask() -> void:
+	var warden := BlightActor.new()
+	warden.setup(BlightActor.KIND_WARDEN, Vector2.ZERO, BlightRules.MASK_FLAMEBOUND, 1.0)
+	add_child_autofree(warden)
+	assert_not_null(warden.get_node_or_null("Visual/TrueBody/WardenModel"))
+	var armor_node: Node3D = warden.get_node("Visual/TrueBody/WardenModel").find_child("ArmorShell", true, false) as Node3D
+	assert_not_null(armor_node, "Warden must expose detachable ArmorShell")
+	assert_true(armor_node.visible)
+	warden.armor = 0.0
+	warden._sync_visual_state()
+	assert_false(armor_node.visible, "ArmorShell hides when Warden armor breaks")
+	var elite_mask: Node3D = warden.get_node_or_null("Visual/EliteMask") as Node3D
+	assert_not_null(elite_mask)
+	var crest: MeshInstance3D = elite_mask.find_child("PowerCrest", true, false) as MeshInstance3D
+	assert_not_null(crest, "Elite mask must preserve PowerCrest")
+	assert_not_null(crest.get_surface_override_material(0), "PowerCrest must carry tinted material override")
+
+	var mimic := BlightActor.new()
+	mimic.setup(BlightActor.KIND_MIMIC, Vector2(4.0, 0.0))
+	add_child_autofree(mimic)
+	assert_not_null(mimic.get_node_or_null("Visual/TrueBody/MimicModel"))
+	assert_not_null(mimic.get_node_or_null("Visual/Disguise/DisguiseModel"))
+
+	var drowner := BlightActor.new()
+	drowner.setup(BlightActor.KIND_DROWNER, Vector2(8.0, 0.0))
+	add_child_autofree(drowner)
+	assert_not_null(drowner.get_node_or_null("Visual/TrueBody/DrownerModel"))
+
+	var swarm := BlightActor.new()
+	swarm.setup(BlightActor.KIND_SWARMLING, Vector2(12.0, 0.0))
+	add_child_autofree(swarm)
+	assert_not_null(swarm.get_node_or_null("Visual/TrueBody/SwarmlingModel"))

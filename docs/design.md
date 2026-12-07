@@ -38,7 +38,7 @@ It is also a learning project for 3D game architecture, Godot 4, and Blender.
 - **Spirit:** the energy bar. Techniques spend it, and landing hits fills it back up.
 - **Styles:** carry 2 elemental styles at a time (for example Flame, Frost, Storm, Void, Bloom). Each style has 3 numbered **Forms**: quick, heavy, and movement. Switching styles in the middle of a combo is the skill to master.
 - **Resonance:** a perfectly timed hit lands a critical and refunds Spirit.
-- **Realm (ultimate):** when its meter is full, you pull nearby enemies into your own space for a few seconds. The Realm changes with the active style (a Flame Realm turns the ground to lava, a Frost Realm slows time). Bosses can open Realms too, and you have to break them or survive them.
+- **Realm (ultimate):** when its meter is full, you pull nearby enemies into your own space for a few seconds. The Realm changes with the active style (a Flame Realm turns the ground to lava, a Frost Realm freezes enemies in place). Bosses can open Realms too, and you have to break them or survive them.
 - Basics: move, jump, dash/dodge, lock-on, and a few ranged spells.
 
 ### Styles (10, confirmed 2026-12-04)
@@ -49,8 +49,8 @@ Tōya always starts with **Ember + Moonlight**. The other Styles drop during run
 |---|---|---|---|---|
 | Ember (lantern, starting) | flame-edged slash combo | charged fire orb that bursts on landing | dash that leaves a burning trail | ground turns to embers |
 | Moonlight (blade, starting) | crescent wave that cuts along a line | Mirror Guard: well-timed parry that reflects | blink step through enemies | time slows for all but Tōya |
-| Storm | lightning strike that interrupts a charging Blight | tornado that pulls enemies together | thunder dash | — |
-| Frost | slowing frost cuts | ice wall from the ground | ice slide | — |
+| Storm | lightning strike that interrupts a charging Blight | tornado that pulls enemies together | thunder dash | Thunderhead: lightning strikes enemies inside every second |
+| Frost | slowing frost cuts | ice wall from the ground | ice slide | Stillwater: enemies inside freeze solid, water turns to ice |
 | Stone | quaking strikes | rip up a boulder and throw it | ground-slam leap | — |
 | Void (rare) | gravity cuts | singularity pull | rewind to where he was 3 s ago | — |
 | Bloom (support) | thorn lash | roots that pin | healing petal step | — |

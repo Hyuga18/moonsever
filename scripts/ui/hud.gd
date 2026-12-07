@@ -20,14 +20,11 @@ const _HP_COLOR := Color(0.84, 0.28, 0.27, 1.0)
 const _SPIRIT_COLOR := Color(0.48, 0.76, 0.98, 1.0)
 const _REFUSE_COLOR := Color(0.95, 0.32, 0.26, 1.0)
 const _EMBER_COLOR := Color(0.96, 0.45, 0.16, 1.0)
-const _MOON_COLOR := Color(0.58, 0.78, 1.0, 1.0)
 const _BOSS_MASK_COLOR := Color(0.78, 0.22, 0.28, 1.0)
 const _EMPTY_HOUSE_COLOR := Color(0.83, 0.74, 0.35, 1.0)
 const _REALM_READY_COLOR := Color(1.0, 0.86, 0.42, 1.0)
 const _REALM_CHARGE_COLOR := Color(0.45, 0.56, 0.84, 1.0)
 const _SPIRIT_FLASH_DURATION: float = 0.38
-const _EMBER_FORM_NAMES: Array[String] = ["Slash", "Orb", "Dash"]
-const _MOON_FORM_NAMES: Array[String] = ["Cut", "Guard", "Blink"]
 
 
 class CooldownRing:
@@ -158,10 +155,10 @@ var _interact_panel: PanelContainer
 var _interact_label: Label
 var _interact_key_short: String = "F"
 
-var _ember_pill: PanelContainer
-var _ember_pill_label: Label
-var _moon_pill: PanelContainer
-var _moon_pill_label: Label
+var _slot0_pill: PanelContainer
+var _slot0_pill_label: Label
+var _slot1_pill: PanelContainer
+var _slot1_pill_label: Label
 var _switch_key_label: Label
 var _form_rings: Array[CooldownRing] = []
 var _realm_bar_fill: ColorRect
@@ -190,7 +187,7 @@ var _disp_spirit: float = 0.5
 var _disp_oil: float = 1.0
 var _disp_boss: float = 1.0
 var _last_flare_charges: int = -1
-var _last_active_style: StringName = &""
+var _last_style_key: String = ""
 var _last_sandbox_active: bool = false
 var _last_oil_key: String = ""
 var _last_blight_key: String = ""
@@ -424,24 +421,33 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 				_oil_value_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
 
 	var active_style: StringName = state.get("active_style", Arsenal.STYLE_EMBER) as StringName
-	var is_ember: bool = (active_style == Arsenal.STYLE_EMBER)
-	if active_style != _last_active_style:
-		_last_active_style = active_style
-		var ep: StyleBoxFlat = _ember_pill.get_theme_stylebox("panel") as StyleBoxFlat
-		ep.bg_color = Color(0.28, 0.13, 0.07, 0.94) if is_ember else _TRACK_BG
-		ep.border_color = _EMBER_COLOR if is_ember else _SURFACE_BORDER
-		ep.set_border_width_all(2 if is_ember else 1)
-		_ember_pill_label.add_theme_color_override("font_color", _TEXT_PRIMARY if is_ember else _TEXT_MUTED)
-		var mp: StyleBoxFlat = _moon_pill.get_theme_stylebox("panel") as StyleBoxFlat
-		mp.bg_color = Color(0.11, 0.18, 0.30, 0.94) if not is_ember else _TRACK_BG
-		mp.border_color = _MOON_COLOR if not is_ember else _SURFACE_BORDER
-		mp.set_border_width_all(2 if not is_ember else 1)
-		_moon_pill_label.add_theme_color_override("font_color", _TEXT_PRIMARY if not is_ember else _TEXT_MUTED)
+	var carried_raw: Array = state.get("carried_styles", [Arsenal.STYLE_EMBER, Arsenal.STYLE_MOON]) as Array
+	var slot0: StringName = carried_raw[0] as StringName if carried_raw.size() >= 1 else Arsenal.STYLE_EMBER
+	var slot1: StringName = carried_raw[1] as StringName if carried_raw.size() >= 2 else Arsenal.STYLE_MOON
+	var style_key: String = "%s|%s|%s" % [String(active_style), String(slot0), String(slot1)]
+	if style_key != _last_style_key:
+		_last_style_key = style_key
+		var s0_active: bool = (active_style == slot0)
+		var s0_col: Color = Arsenal.style_color(slot0)
+		var s1_col: Color = Arsenal.style_color(slot1)
+		_slot0_pill_label.text = Arsenal.display_name(slot0)
+		_slot1_pill_label.text = Arsenal.display_name(slot1)
+		var ep: StyleBoxFlat = _slot0_pill.get_theme_stylebox("panel") as StyleBoxFlat
+		ep.bg_color = Color(s0_col.r * 0.28, s0_col.g * 0.28, s0_col.b * 0.28, 0.94) if s0_active else _TRACK_BG
+		ep.border_color = Color(s0_col.r, s0_col.g, s0_col.b, 1.0) if s0_active else _SURFACE_BORDER
+		ep.set_border_width_all(2 if s0_active else 1)
+		_slot0_pill_label.add_theme_color_override("font_color", _TEXT_PRIMARY if s0_active else _TEXT_MUTED)
+		var mp: StyleBoxFlat = _slot1_pill.get_theme_stylebox("panel") as StyleBoxFlat
+		mp.bg_color = Color(s1_col.r * 0.28, s1_col.g * 0.28, s1_col.b * 0.28, 0.94) if not s0_active else _TRACK_BG
+		mp.border_color = Color(s1_col.r, s1_col.g, s1_col.b, 1.0) if not s0_active else _SURFACE_BORDER
+		mp.set_border_width_all(2 if not s0_active else 1)
+		_slot1_pill_label.add_theme_color_override("font_color", _TEXT_PRIMARY if not s0_active else _TEXT_MUTED)
 
 	var cds: Array = state.get("cd", [0.0, 0.0, 0.0]) as Array
 	var cd_maxs: Array = state.get("cd_max", [0.35, 2.0, 1.5]) as Array
-	var names: Array[String] = _EMBER_FORM_NAMES if is_ember else _MOON_FORM_NAMES
-	var accent: Color = _EMBER_COLOR if is_ember else _MOON_COLOR
+	var names: Array[String] = Arsenal.form_names(active_style)
+	var style_c: Color = Arsenal.style_color(active_style)
+	var accent := Color(style_c.r, style_c.g, style_c.b, 1.0)
 	for i: int in range(3):
 		var left: float = float(cds[i]) if i < cds.size() else 0.0
 		var dur: float = maxf(0.01, float(cd_maxs[i]) if i < cd_maxs.size() else 1.0)
@@ -454,10 +460,10 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 	var realm_left: float = maxf(0.0, float(state.get("realm_active_left", 0.0)))
 	if _realm_bar_fill != null and _realm_label != null:
 		if realm_active != &"" and realm_left > 0.0:
-			var is_ember_r: bool = (realm_active == Arsenal.STYLE_EMBER)
+			var rc: Color = Arsenal.style_color(realm_active)
 			_realm_bar_fill.anchor_right = clampf(realm_left / Tuning.REALM_DURATION, 0.0, 1.0)
-			_realm_bar_fill.color = _EMBER_COLOR if is_ember_r else _MOON_COLOR
-			_realm_label.text = "%s Realm · %.1fs" % ["Ember" if is_ember_r else "Moon", realm_left]
+			_realm_bar_fill.color = Color(rc.r, rc.g, rc.b, 1.0)
+			_realm_label.text = "%s Realm · %.1fs" % [Arsenal.display_name(realm_active), realm_left]
 			_realm_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
 		elif realm_meter >= Tuning.REALM_METER_MAX:
 			_realm_bar_fill.anchor_right = 1.0
@@ -1014,31 +1020,31 @@ func _build_ui() -> void:
 	style_row.add_theme_constant_override("separation", 8)
 	br_col.add_child(style_row)
 
-	_ember_pill = PanelContainer.new()
+	_slot0_pill = PanelContainer.new()
 	var ep_style: StyleBoxFlat = _make_box(_TRACK_BG, _EMBER_COLOR, 1, 8)
 	ep_style.content_margin_left = 10
 	ep_style.content_margin_right = 10
 	ep_style.content_margin_top = 3
 	ep_style.content_margin_bottom = 3
-	_ember_pill.add_theme_stylebox_override("panel", ep_style)
-	_ember_pill_label = Label.new()
-	_ember_pill_label.text = "Ember"
-	_ember_pill_label.add_theme_font_size_override("font_size", 12)
-	_ember_pill.add_child(_ember_pill_label)
-	style_row.add_child(_ember_pill)
+	_slot0_pill.add_theme_stylebox_override("panel", ep_style)
+	_slot0_pill_label = Label.new()
+	_slot0_pill_label.text = "Ember"
+	_slot0_pill_label.add_theme_font_size_override("font_size", 12)
+	_slot0_pill.add_child(_slot0_pill_label)
+	style_row.add_child(_slot0_pill)
 
-	_moon_pill = PanelContainer.new()
+	_slot1_pill = PanelContainer.new()
 	var mp_style: StyleBoxFlat = _make_box(_TRACK_BG, _SURFACE_BORDER, 1, 8)
 	mp_style.content_margin_left = 10
 	mp_style.content_margin_right = 10
 	mp_style.content_margin_top = 3
 	mp_style.content_margin_bottom = 3
-	_moon_pill.add_theme_stylebox_override("panel", mp_style)
-	_moon_pill_label = Label.new()
-	_moon_pill_label.text = "Moonlight"
-	_moon_pill_label.add_theme_font_size_override("font_size", 12)
-	_moon_pill.add_child(_moon_pill_label)
-	style_row.add_child(_moon_pill)
+	_slot1_pill.add_theme_stylebox_override("panel", mp_style)
+	_slot1_pill_label = Label.new()
+	_slot1_pill_label.text = "Moonlight"
+	_slot1_pill_label.add_theme_font_size_override("font_size", 12)
+	_slot1_pill.add_child(_slot1_pill_label)
+	style_row.add_child(_slot1_pill)
 
 	_switch_key_label = Label.new()
 	_switch_key_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL

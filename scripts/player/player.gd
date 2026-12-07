@@ -15,6 +15,7 @@ const _GRAB_SPEED_SCALE: float = 0.35
 var _dodge_start: float = -100.0
 var _dash_remaining: float = 0.0
 var _dash_velocity: Vector2 = Vector2.ZERO
+var _dash_pass_through: bool = false
 var _slowmo_remaining: float = 0.0
 var _hitstop_left: float = 0.0
 var _froze_this_tick: bool = false
@@ -165,6 +166,8 @@ func _physics_process(delta: float) -> void:
 		facing = wish_dir.normalized()
 
 	move_and_slide()
+	if _dash_remaining <= 0.0 and _dash_pass_through:
+		_end_dash_pass_through()
 	_sync_visual(delta)
 	if camera_rig != null:
 		camera_rig.update_camera(delta, global_position)
@@ -181,6 +184,7 @@ func reset_state(spawn_pos: Vector3) -> void:
 	_dodge_start = -100.0
 	_dash_remaining = 0.0
 	_dash_velocity = Vector2.ZERO
+	_end_dash_pass_through()
 	_hitstop_left = 0.0
 	_froze_this_tick = false
 	_clear_input_buffer()
@@ -199,13 +203,24 @@ func start_dodge(dir: Vector2) -> void:
 	dash_to(dir, Tuning.PLAYER_DODGE_DIST, Tuning.PLAYER_DODGE_TIME)
 
 
-func dash_to(dir: Vector2, dist: float, duration: float) -> void:
+func dash_to(dir: Vector2, dist: float, duration: float, pass_through_enemies: bool = false) -> void:
 	if duration <= 0.0 or dist <= 0.0:
 		return
 	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else facing
 	facing = d
 	_dash_remaining = duration
 	_dash_velocity = d * (dist / duration)
+	if pass_through_enemies:
+		_dash_pass_through = true
+		collision_mask = collision_mask & ~Tuning.LAYER_ENEMY
+	else:
+		_end_dash_pass_through()
+
+
+func _end_dash_pass_through() -> void:
+	if _dash_pass_through:
+		_dash_pass_through = false
+		collision_mask = collision_mask | Tuning.LAYER_ENEMY
 
 
 const _BLINK_STEP_LEN: float = 2.0
@@ -219,6 +234,7 @@ func blink_to(dir: Vector2, dist: float) -> void:
 	facing = d
 	_dash_remaining = 0.0
 	_dash_velocity = Vector2.ZERO
+	_end_dash_pass_through()
 	var grounded: bool = is_on_floor() or test_move(global_transform, Vector3.DOWN * 0.15)
 	var steps: int = maxi(1, int(ceilf(dist / _BLINK_STEP_LEN)))
 	var step_vec := Vector3(d.x * (dist / float(steps)), 0.0, d.y * (dist / float(steps)))

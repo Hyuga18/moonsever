@@ -39,9 +39,9 @@ var _target_forms: FormRunner
 var _visual: Node3D
 var _true_body: Node3D
 var _disguise_node: Node3D
-var _armor_shell: MeshInstance3D
+var _armor_shell: Node3D
 var _tether_ring: MeshInstance3D
-var _elite_mask_mesh: MeshInstance3D
+var _elite_mask_mesh: Node3D
 var _label: Label3D
 var _nav_agent: EnemyNavAgent
 var _vfx: Array[Dictionary] = []
@@ -759,48 +759,55 @@ func _build_body() -> void:
 
 	match kind:
 		KIND_WARDEN:
-			var body := MeshInstance3D.new()
-			var bx := BoxMesh.new()
-			bx.size = Vector3(1.3, 1.9, 1.0)
-			body.mesh = bx
-			body.position = Vector3(0.0, 1.05, 0.0)
-			body.material_override = CelMaterials.make_cel_or_standard(Color(0.12, 0.12, 0.16, 1.0), Color.BLACK, 0.0, 0.02, true, 0.85)
-			_true_body.add_child(body)
-			_armor_shell = MeshInstance3D.new()
-			var abx := BoxMesh.new()
-			abx.size = Vector3(1.55, 1.35, 1.22)
-			_armor_shell.mesh = abx
-			_armor_shell.position = Vector3(0.0, 1.25, 0.0)
-			_armor_shell.material_override = CelMaterials.make_cel_or_standard(Color(0.32, 0.34, 0.42, 1.0), Color(0.95, 0.62, 0.24, 1.0), 0.35, 0.02, true, 0.65)
-			_true_body.add_child(_armor_shell)
+			var w_model: Node3D = _mount_model(_true_body, CelMaterials.MODEL_WARDEN, "WardenModel", 0.022)
+			if w_model != null:
+				_armor_shell = w_model.find_child("ArmorShell", true, false) as Node3D
+			else:
+				var body := MeshInstance3D.new()
+				var bx := BoxMesh.new()
+				bx.size = Vector3(1.3, 1.9, 1.0)
+				body.mesh = bx
+				body.position = Vector3(0.0, 1.05, 0.0)
+				body.material_override = CelMaterials.make_cel_or_standard(Color(0.12, 0.12, 0.16, 1.0), Color.BLACK, 0.0, 0.02, true, 0.85)
+				_true_body.add_child(body)
+				var fallback_armor := MeshInstance3D.new()
+				var abx := BoxMesh.new()
+				abx.size = Vector3(1.55, 1.35, 1.22)
+				fallback_armor.mesh = abx
+				fallback_armor.position = Vector3(0.0, 1.25, 0.0)
+				fallback_armor.material_override = CelMaterials.make_cel_or_standard(Color(0.32, 0.34, 0.42, 1.0), Color(0.95, 0.62, 0.24, 1.0), 0.35, 0.02, true, 0.65)
+				_true_body.add_child(fallback_armor)
+				_armor_shell = fallback_armor
 			_add_telegraph_ring(Color(0.94, 0.34, 0.22, 0.72), 1.65)
 		KIND_MIMIC:
-			var m_body := MeshInstance3D.new()
-			var mc := CapsuleMesh.new()
-			mc.radius = 0.42
-			mc.height = 1.65
-			m_body.mesh = mc
-			m_body.position = Vector3(0.0, 0.88, 0.0)
-			m_body.material_override = CelMaterials.make_cel_or_standard(Color(0.14, 0.08, 0.18, 1.0), Color(0.86, 0.22, 0.36, 1.0), 0.7, 0.018, true, 0.8)
-			_true_body.add_child(m_body)
-			# Disguised dead-shrine look with subtle crimson base crack tell.
+			if _mount_model(_true_body, CelMaterials.MODEL_MIMIC, "MimicModel", 0.018) == null:
+				var m_body := MeshInstance3D.new()
+				var mc := CapsuleMesh.new()
+				mc.radius = 0.42
+				mc.height = 1.65
+				m_body.mesh = mc
+				m_body.position = Vector3(0.0, 0.88, 0.0)
+				m_body.material_override = CelMaterials.make_cel_or_standard(Color(0.14, 0.08, 0.18, 1.0), Color(0.86, 0.22, 0.36, 1.0), 0.7, 0.018, true, 0.8)
+				_true_body.add_child(m_body)
+			# Disguised dead-shrine hokora look with subtle crimson base crack tell.
 			_disguise_node = Node3D.new()
 			_disguise_node.name = "Disguise"
 			_visual.add_child(_disguise_node)
-			var altar := MeshInstance3D.new()
-			var ab := BoxMesh.new()
-			ab.size = Vector3(1.1, 1.5, 1.1)
-			altar.mesh = ab
-			altar.position = Vector3(0.0, 0.75, 0.0)
-			altar.material_override = CelMaterials.make_cel_or_standard(Color(0.28, 0.30, 0.36, 1.0), Color.BLACK, 0.0, 0.015, true, 0.9)
-			_disguise_node.add_child(altar)
-			var crack := MeshInstance3D.new()
-			var cb := BoxMesh.new()
-			cb.size = Vector3(1.16, 0.12, 1.16)
-			crack.mesh = cb
-			crack.position = Vector3(0.0, 0.18, 0.0)
-			crack.material_override = CelMaterials.make_cel_or_standard(Color(0.82, 0.18, 0.26, 1.0), Color(0.92, 0.22, 0.30, 1.0), 1.6, 0.0, false, 0.7)
-			_disguise_node.add_child(crack)
+			if _mount_model(_disguise_node, CelMaterials.MODEL_MIMIC_DISGUISE, "DisguiseModel", 0.015) == null:
+				var altar := MeshInstance3D.new()
+				var ab := BoxMesh.new()
+				ab.size = Vector3(1.1, 1.5, 1.1)
+				altar.mesh = ab
+				altar.position = Vector3(0.0, 0.75, 0.0)
+				altar.material_override = CelMaterials.make_cel_or_standard(Color(0.28, 0.30, 0.36, 1.0), Color.BLACK, 0.0, 0.015, true, 0.9)
+				_disguise_node.add_child(altar)
+				var crack := MeshInstance3D.new()
+				var cb := BoxMesh.new()
+				cb.size = Vector3(1.16, 0.12, 1.16)
+				crack.mesh = cb
+				crack.position = Vector3(0.0, 0.18, 0.0)
+				crack.material_override = CelMaterials.make_cel_or_standard(Color(0.82, 0.18, 0.26, 1.0), Color(0.92, 0.22, 0.30, 1.0), 1.6, 0.0, false, 0.7)
+				_disguise_node.add_child(crack)
 			var wisp := MeshInstance3D.new()
 			var wc := CylinderMesh.new()
 			wc.top_radius = 0.14
@@ -817,39 +824,50 @@ func _build_body() -> void:
 			wisp.material_override = wm
 			_disguise_node.add_child(wisp)
 		KIND_DROWNER:
-			var d_body := MeshInstance3D.new()
-			var dc := CapsuleMesh.new()
-			dc.radius = 0.44
-			dc.height = 1.55
-			d_body.mesh = dc
-			d_body.position = Vector3(0.0, 0.85, 0.0)
-			d_body.material_override = CelMaterials.make_cel_or_standard(Color(0.09, 0.22, 0.32, 1.0), Color(0.32, 0.82, 0.95, 1.0), 0.55, 0.018, true, 0.7)
-			_true_body.add_child(d_body)
+			if _mount_model(_true_body, CelMaterials.MODEL_DROWNER, "DrownerModel", 0.018) == null:
+				var d_body := MeshInstance3D.new()
+				var dc := CapsuleMesh.new()
+				dc.radius = 0.44
+				dc.height = 1.55
+				d_body.mesh = dc
+				d_body.position = Vector3(0.0, 0.85, 0.0)
+				d_body.material_override = CelMaterials.make_cel_or_standard(Color(0.09, 0.22, 0.32, 1.0), Color(0.32, 0.82, 0.95, 1.0), 0.55, 0.018, true, 0.7)
+				_true_body.add_child(d_body)
 			_add_telegraph_ring(Color(0.42, 0.88, 0.98, 0.75), 1.8)
 		KIND_SWARMLING:
-			var s_body := MeshInstance3D.new()
-			var ss := SphereMesh.new()
-			ss.radius = 0.34
-			ss.height = 0.68
-			s_body.mesh = ss
-			s_body.position = Vector3(0.0, 0.42, 0.0)
-			s_body.material_override = CelMaterials.make_cel_or_standard(Color(0.14, 0.07, 0.10, 1.0), Color(0.96, 0.34, 0.18, 1.0), 1.2, 0.015, true, 0.75)
-			_true_body.add_child(s_body)
+			if _mount_model(_true_body, CelMaterials.MODEL_SWARMLING, "SwarmlingModel", 0.015) == null:
+				var s_body := MeshInstance3D.new()
+				var ss := SphereMesh.new()
+				ss.radius = 0.34
+				ss.height = 0.68
+				s_body.mesh = ss
+				s_body.position = Vector3(0.0, 0.42, 0.0)
+				s_body.material_override = CelMaterials.make_cel_or_standard(Color(0.14, 0.07, 0.10, 1.0), Color(0.96, 0.34, 0.18, 1.0), 1.2, 0.015, true, 0.75)
+				_true_body.add_child(s_body)
 
 	if is_elite:
-		_elite_mask_mesh = MeshInstance3D.new()
-		_elite_mask_mesh.name = "EliteMask"
-		var mb := BoxMesh.new()
-		mb.size = Vector3(0.72, 0.62, 0.28)
-		_elite_mask_mesh.mesh = mb
-		_elite_mask_mesh.position = Vector3(0.0, cap.height + 0.48, -0.15)
 		var m_col: Color = Color(0.96, 0.40, 0.16, 1.0)
 		if elite_power == BlightRules.MASK_SHADOWSTEP:
 			m_col = Color(0.72, 0.46, 0.98, 1.0)
 		elif elite_power == BlightRules.MASK_IRONHIDE:
 			m_col = Color(0.95, 0.84, 0.46, 1.0)
-		_elite_mask_mesh.material_override = CelMaterials.make_cel_or_standard(Color(0.94, 0.92, 0.88, 1.0), m_col, 2.2, 0.018, true, 0.6)
-		_visual.add_child(_elite_mask_mesh)
+		var em_model: Node3D = _mount_model(_visual, CelMaterials.MODEL_ELITE_MASK, "EliteMask", 0.018)
+		if em_model != null:
+			em_model.position = Vector3(0.0, cap.height + 0.58, -0.10)
+			var crest: MeshInstance3D = em_model.find_child("PowerCrest", true, false) as MeshInstance3D
+			if crest != null and crest.mesh != null and crest.mesh.get_surface_count() > 0:
+				crest.set_surface_override_material(0, CelMaterials.make_cel_or_standard(m_col, m_col, 2.4, 0.0, false, 0.3))
+			_elite_mask_mesh = em_model
+		else:
+			var fallback_mask := MeshInstance3D.new()
+			fallback_mask.name = "EliteMask"
+			var mb := BoxMesh.new()
+			mb.size = Vector3(0.72, 0.62, 0.28)
+			fallback_mask.mesh = mb
+			fallback_mask.position = Vector3(0.0, cap.height + 0.48, -0.15)
+			fallback_mask.material_override = CelMaterials.make_cel_or_standard(Color(0.94, 0.92, 0.88, 1.0), m_col, 2.2, 0.018, true, 0.6)
+			_visual.add_child(fallback_mask)
+			_elite_mask_mesh = fallback_mask
 
 	_label = Label3D.new()
 	_label.name = "Label3D"
@@ -858,6 +876,16 @@ func _build_body() -> void:
 	_label.font_size = 28
 	_label.outline_size = 6
 	add_child(_label)
+
+
+func _mount_model(parent: Node3D, model_path: String, node_name: String, outline_width: float) -> Node3D:
+	var model: Node3D = CelMaterials.load_model(model_path)
+	if model == null:
+		return null
+	model.name = node_name
+	parent.add_child(model)
+	CelMaterials.apply_to_tree(model, outline_width, true, true)
+	return model
 
 
 func _add_telegraph_ring(col: Color, radius: float) -> void:

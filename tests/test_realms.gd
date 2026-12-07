@@ -214,11 +214,11 @@ func test_main_scene_sandbox_fill_realm_ember_dot_moon_slow_and_clash_win_ending
 	# DoT hits must NOT charge Realm meter even when Realm is inactive; direct hits grant +6, special +12
 	var dummy_h: HuskEnemy = spawner.spawn_husk_at(Vector2(player.global_position.x, player.global_position.z - 4.0), true, false)
 	assert_false(main.realm.is_active())
-	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_EMBER, false, false, player.sim_time, true, false, false)
+	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_EMBER, player.sim_time, {"dot": true, "attacker_hitstop": false})
 	assert_almost_eq(main.realm.meter, 0.0, 0.001, "DoT must not grant Realm meter while inactive")
-	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_EMBER, false, false, player.sim_time, false, false, false)
+	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_EMBER, player.sim_time, {"attacker_hitstop": false})
 	assert_almost_eq(main.realm.meter, Tuning.REALM_GAIN_HIT, 0.001, "Direct hit grants +6 Realm meter")
-	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_MOON, true, false, player.sim_time, false, false, false)
+	forms._apply_hit(dummy_h, 4.0, Arsenal.STYLE_MOON, player.sim_time, {"res": true, "attacker_hitstop": false})
 	assert_almost_eq(main.realm.meter, Tuning.REALM_GAIN_HIT + Tuning.REALM_GAIN_SPECIAL, 0.001, "Special hit grants +12")
 	dummy_h.queue_free()
 
@@ -274,7 +274,7 @@ func test_main_scene_sandbox_fill_realm_ember_dot_moon_slow_and_clash_win_ending
 	# Finishing Hearth hit from 94% -> 100% meter MUST open the Realm Clash prompt (not miss it!)
 	main.realm.meter = 94.0
 	matron.get_hearth_part().take_hit({"dmg": 290.0, "element": Arsenal.STYLE_MOON})
-	forms._apply_hit(matron.get_hearth_part(), 20.0, Arsenal.STYLE_MOON, false, false, player.sim_time, false, false, false)
+	forms._apply_hit(matron.get_hearth_part(), 20.0, Arsenal.STYLE_MOON, player.sim_time, {"attacker_hitstop": false})
 	assert_eq(matron.brain.phase, MatronBrain.PHASE_EMPTY_HOUSE)
 	assert_eq(matron.get_live_reflect_target(), matron.get_hearth_part(), "Phase 3 reflect must target Hearth even with masks 0/1 unbroken")
 	assert_eq(main.realm.clash_state, RealmState.CLASH_PROMPT, "Finishing blow reaching 100% must open clash prompt")
