@@ -3,6 +3,7 @@ extends CanvasLayer
 
 signal bindings_changed(bindings: Dictionary)
 signal menu_closed()
+signal resonance_window_changed(mult: float)
 signal sandbox_flag_toggled(key: StringName, enabled: bool)
 signal sandbox_all_toggled(enabled: bool)
 signal sandbox_action_requested(action: StringName)
@@ -51,6 +52,8 @@ var _swap_btn: Button
 var _cancel_conflict_btn: Button
 var _rows_box: VBoxContainer
 var _status_label: Label
+var _resonance_mult: float = 1.0
+var _resonance_btn: Button
 var _action_buttons: Dictionary = {}
 var _sandbox_view: SandboxState = SandboxState.new()
 var _sandbox_toggle_buttons: Dictionary = {}
@@ -71,6 +74,7 @@ func _ready() -> void:
 	if _bindings.is_empty():
 		_bindings = InputActions.default_bindings()
 		_refresh_rows()
+	_refresh_resonance_button()
 	_refresh_sandbox_ui()
 
 
@@ -90,6 +94,23 @@ func is_open() -> bool:
 
 func is_sandbox_open() -> bool:
 	return visible and _sandbox_box != null and _sandbox_box.visible
+
+
+func set_resonance_mult(mult: float) -> void:
+	_resonance_mult = CombatFeel.clamp_resonance_mult(mult)
+	_refresh_resonance_button()
+
+
+func cycle_resonance_window() -> void:
+	_resonance_mult = CombatFeel.next_resonance_mult(_resonance_mult)
+	_refresh_resonance_button()
+	if _status_label != null:
+		_status_label.text = "Resonance timing window: %s." % CombatFeel.resonance_window_label(_resonance_mult)
+	resonance_window_changed.emit(_resonance_mult)
+
+
+func get_resonance_button_text() -> String:
+	return _resonance_btn.text if _resonance_btn != null else ""
 
 
 func sync_sandbox(flags: Dictionary) -> void:
@@ -299,6 +320,9 @@ func cancel_conflict() -> void:
 
 func reset_to_defaults() -> void:
 	_clear_capture_and_conflict()
+	_resonance_mult = Tuning.RESONANCE_MULT_PRESETS[0]
+	_refresh_resonance_button()
+	resonance_window_changed.emit(_resonance_mult)
 	var save_err: Error = _commit_bindings(InputActions.default_bindings())
 	if save_err == OK:
 		_status_label.text = "Controls reset to defaults."
@@ -381,6 +405,11 @@ func _refresh_rows() -> void:
 			btn.text = "Press key or mouse..."
 		else:
 			btn.text = BindingsStore.action_label(_bindings, action)
+
+
+func _refresh_resonance_button() -> void:
+	if _resonance_btn != null:
+		_resonance_btn.text = CombatFeel.resonance_window_label(_resonance_mult)
 
 
 func _apply_toggle_visual(btn: Button, active: bool, inactive_font: Color) -> void:
@@ -541,7 +570,7 @@ func _build_ui() -> void:
 	conflict_row.add_child(_cancel_conflict_btn)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 380)
+	scroll.custom_minimum_size = Vector2(0, 326)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
 	_controls_box.add_child(scroll)
@@ -576,6 +605,23 @@ func _build_ui() -> void:
 			btn.pressed.connect(begin_rebind.bind(action))
 			row.add_child(btn)
 			_action_buttons[action] = btn
+
+	var res_row := HBoxContainer.new()
+	res_row.add_theme_constant_override("separation", 12)
+	_controls_box.add_child(res_row)
+
+	var res_lbl := Label.new()
+	res_lbl.text = "Resonance Timing Window"
+	res_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_lbl.add_theme_color_override("font_color", _TEXT_PRIMARY)
+	res_lbl.add_theme_font_size_override("font_size", 15)
+	res_row.add_child(res_lbl)
+
+	_resonance_btn = Button.new()
+	_style_button(_resonance_btn)
+	_resonance_btn.custom_minimum_size = Vector2(190, 40)
+	_resonance_btn.pressed.connect(cycle_resonance_window)
+	res_row.add_child(_resonance_btn)
 
 	_status_label = Label.new()
 	_status_label.custom_minimum_size = Vector2(0, 22)

@@ -1,6 +1,8 @@
 class_name EnemySpawner
 extends Node3D
 
+signal wailer_cast_started(pos: Vector3)
+
 const _HuskScene := preload("res://scenes/enemies/husk.tscn")
 const _WailerScene := preload("res://scenes/enemies/wailer.tscn")
 const _ProjectileScene := preload("res://scenes/enemies/wailer_projectile.tscn")
@@ -14,6 +16,7 @@ var _husks: Array[HuskEnemy] = []
 var _summoned_husks: Array[HuskEnemy] = []
 var _wailers: Array[WailerEnemy] = []
 var _projectiles: Array[WailerProjectile] = []
+var _husk_tokens: Array[int] = []
 
 
 func _exit_tree() -> void:
@@ -22,6 +25,7 @@ func _exit_tree() -> void:
 	_summoned_husks.clear()
 	_wailers.clear()
 	_projectiles.clear()
+	_husk_tokens.clear()
 
 
 func setup(player: PlayerController, forms: FormRunner, lantern: LanternController) -> void:
@@ -39,6 +43,7 @@ func clear_all() -> void:
 	_summoned_husks.clear()
 	_wailers.clear()
 	_projectiles.clear()
+	_husk_tokens.clear()
 
 
 func spawn_nests(points: Array[Vector2]) -> void:
@@ -136,6 +141,14 @@ func active_projectile_count() -> int:
 	return count
 
 
+func notify_wailer_cast(pos: Vector3) -> void:
+	wailer_cast_started.emit(pos)
+
+
+func active_husk_token_count() -> int:
+	return _husk_tokens.size()
+
+
 func is_nest_awake(index: int) -> bool:
 	if index < 0 or index >= _nests.size():
 		return false
@@ -185,13 +198,28 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(beacon):
 				beacon.visible = false
 
-	var any_grabbing: bool = false
+	var token_candidates: Array[Dictionary] = []
 	for i: int in range(_husks.size() - 1, -1, -1):
 		var h: HuskEnemy = _husks[i]
 		if not is_instance_valid(h) or h.is_queued_for_deletion() or h.is_dead():
 			_husks.remove_at(i)
 			continue
-		h.step_ai(delta, _player, _forms)
+		var h_dist: float = player_xz.distance_to(Vector2(h.global_position.x, h.global_position.z))
+		var grabbing: bool = h.state == EnemyAI.HUSK_GRAB and h_dist <= Tuning.HUSK_GRAB_RANGE * 1.5
+		token_candidates.append({
+			"id": h.get_instance_id(),
+			"dist": h_dist,
+			"grabbing": grabbing,
+			"eligible": h.is_token_eligible() and (grabbing or h_dist <= Tuning.HUSK_TOKEN_MAX_DIST),
+		})
+	_husk_tokens = EnemyAI.assign_husk_tokens(token_candidates, _husk_tokens)
+
+	var any_grabbing: bool = false
+	for h: HuskEnemy in _husks:
+		if not is_instance_valid(h) or h.is_dead():
+			continue
+		var has_token: bool = _husk_tokens.has(h.get_instance_id())
+		h.step_ai(delta, _player, _forms, has_token)
 		if is_instance_valid(h) and not h.is_dead() and h.state == EnemyAI.HUSK_GRAB:
 			any_grabbing = true
 	_player.grabbed = any_grabbing

@@ -15,6 +15,11 @@ var _dodge_start: float = -100.0
 var _dash_remaining: float = 0.0
 var _dash_velocity: Vector2 = Vector2.ZERO
 var _slowmo_remaining: float = 0.0
+var _hitstop_left: float = 0.0
+var _froze_this_tick: bool = false
+var _buf_dodge: bool = false
+var _buf_jump: bool = false
+var _buf_lock: bool = false
 
 @onready var camera_rig: CameraRig = $CameraRig
 @onready var visual: Node3D = $Visual
@@ -30,11 +35,56 @@ func _exit_tree() -> void:
 	restore_time_scale()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_clear_input_buffer()
+
+
+func _clear_input_buffer() -> void:
+	_buf_dodge = false
+	_buf_jump = false
+	_buf_lock = false
+
+
+func apply_hitstop(duration: float) -> void:
+	if is_finite(duration) and duration > 0.0:
+		_hitstop_left = maxf(_hitstop_left, duration)
+
+
+func is_in_hitstop() -> bool:
+	return _hitstop_left > 0.0
+
+
+func is_frozen_this_tick() -> bool:
+	return _hitstop_left > 0.0 or _froze_this_tick
+
+
 func _physics_process(delta: float) -> void:
+	if _hitstop_left > 0.0:
+		_froze_this_tick = true
+		if Input.is_action_just_pressed(InputActions.DODGE):
+			_buf_dodge = true
+		if Input.is_action_just_pressed(InputActions.JUMP):
+			_buf_jump = true
+		if Input.is_action_just_pressed(InputActions.LOCK_ON):
+			_buf_lock = true
+		external_pull = Vector2.ZERO
+		var unscaled_dt: float = CombatFeel.unscaled_dt(delta)
+		_hitstop_left = maxf(0.0, _hitstop_left - unscaled_dt)
+		if camera_rig != null:
+			camera_rig.update_camera(unscaled_dt, global_position)
+		return
+	_froze_this_tick = false
+
 	sim_time += delta
 	_tick_slowmo(delta)
 
-	if Input.is_action_just_pressed(InputActions.LOCK_ON) and camera_rig != null:
+	var want_lock: bool = Input.is_action_just_pressed(InputActions.LOCK_ON) or _buf_lock
+	var want_dodge: bool = Input.is_action_just_pressed(InputActions.DODGE) or _buf_dodge
+	var want_jump: bool = Input.is_action_just_pressed(InputActions.JUMP) or _buf_jump
+	_clear_input_buffer()
+
+	if want_lock and camera_rig != null:
 		camera_rig.toggle_lock_on(global_position, camera_rig.forward_xz(), _get_lock_candidates())
 
 	var move_input: Vector2 = Input.get_vector(
@@ -49,7 +99,7 @@ func _physics_process(delta: float) -> void:
 	if wish_dir.length_squared() > 1.0:
 		wish_dir = wish_dir.normalized()
 
-	if Input.is_action_just_pressed(InputActions.DODGE) and (allow_dodge_cancel or not is_dashing()):
+	if want_dodge and (allow_dodge_cancel or not is_dashing()):
 		var dodge_dir: Vector2 = wish_dir.normalized() if wish_dir.length_squared() > 0.01 else facing
 		start_dodge(dodge_dir)
 
@@ -65,7 +115,7 @@ func _physics_process(delta: float) -> void:
 
 	if not is_on_floor():
 		velocity.y -= Tuning.PLAYER_GRAVITY * delta
-	elif Input.is_action_just_pressed(InputActions.JUMP):
+	elif want_jump:
 		velocity.y = Tuning.PLAYER_JUMP_VEL
 	else:
 		velocity.y = 0.0
@@ -97,6 +147,9 @@ func reset_state(spawn_pos: Vector3) -> void:
 	_dodge_start = -100.0
 	_dash_remaining = 0.0
 	_dash_velocity = Vector2.ZERO
+	_hitstop_left = 0.0
+	_froze_this_tick = false
+	_clear_input_buffer()
 	velocity = Vector3.ZERO
 	global_position = spawn_pos
 	restore_time_scale()
@@ -183,8 +236,7 @@ func restore_time_scale() -> void:
 func _tick_slowmo(delta: float) -> void:
 	if _slowmo_remaining <= 0.0:
 		return
-	var unscaled_delta: float = delta / maxf(Engine.time_scale, 0.01)
-	_slowmo_remaining -= unscaled_delta
+	_slowmo_remaining -= CombatFeel.unscaled_dt(delta)
 	if _slowmo_remaining <= 0.0:
 		restore_time_scale()
 

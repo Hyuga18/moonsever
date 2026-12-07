@@ -18,6 +18,7 @@ var _grab_t: float = 0.0
 var _grab_cd: float = 0.0
 var _stagger_left: float = 0.0
 var _flash_left: float = 0.0
+var _hitstop_left: float = 0.0
 var _knockback: Vector2 = Vector2.ZERO
 var _body_mat: StandardMaterial3D
 
@@ -54,12 +55,33 @@ func is_dead() -> bool:
 	return state == EnemyAI.HUSK_DEAD or stats.hp <= 0.0
 
 
+func is_token_eligible() -> bool:
+	return awake and not is_dead() and _stagger_left <= 0.0
+
+
+func apply_hitstop(duration: float) -> void:
+	if is_finite(duration) and duration > 0.0:
+		_hitstop_left = maxf(_hitstop_left, duration)
+
+
+func is_in_hitstop() -> bool:
+	return _hitstop_left > 0.0
+
+
 func take_hit(event: Dictionary) -> void:
 	if is_dead():
 		return
 	wake()
 	var dmg: float = float(event.get("dmg", 0.0))
 	var killed: bool = stats.damage(dmg)
+	var kb: Variant = event.get("knockback", Vector2.ZERO)
+	if kb is Vector2:
+		var kb_v: Vector2 = kb as Vector2
+		if kb_v.is_finite() and kb_v.length_squared() > 0.0:
+			_knockback = kb_v
+	var hs: float = float(event.get("hitstop", 0.0))
+	if hs > 0.0:
+		apply_hitstop(hs)
 
 	var is_res: bool = bool(event.get("resonance", false))
 	var is_ecl: bool = bool(event.get("eclipse", false))
@@ -82,8 +104,11 @@ func apply_flare(push: Vector2, blind: float) -> void:
 	_flash(_GOLD_FLASH, 0.25)
 
 
-func step_ai(delta: float, player: PlayerController, forms: FormRunner) -> void:
+func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_token: bool = true) -> void:
 	if is_dead() or not is_instance_valid(player):
+		return
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
 		return
 
 	if _stagger_left > 0.0:
@@ -111,7 +136,7 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner) -> void:
 		"staggered": _stagger_left > 0.0,
 		"dist": dist,
 		"player_dodging": dodging,
-		"grab_ready": _grab_cd <= 0.0,
+		"grab_ready": _grab_cd <= 0.0 and has_token,
 		"t": _grab_t,
 	})
 	if next_state != EnemyAI.HUSK_IDLE:
@@ -148,7 +173,14 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner) -> void:
 	var move_xz := Vector2.ZERO
 	if state == EnemyAI.HUSK_CHASE and dist > 0.05:
 		var dir: Vector2 = to_player / dist
-		move_xz = dir * Tuning.HUSK_SPEED
+		if has_token or dist > Tuning.HUSK_CIRCLE_MAX:
+			move_xz = dir * Tuning.HUSK_SPEED
+		else:
+			var strafe_sign: float = 1.0 if (get_instance_id() & 1) == 0 else -1.0
+			var orbit: Vector2 = Vector2(-dir.y, dir.x) * strafe_sign
+			if dist < Tuning.HUSK_CIRCLE_MIN:
+				orbit = (orbit - dir * 0.45).normalized()
+			move_xz = orbit * (Tuning.HUSK_SPEED * Tuning.HUSK_CIRCLE_SPEED_SCALE)
 		_face_dir(dir, delta)
 	elif state == EnemyAI.HUSK_GRAB and dist > 0.05:
 		var dir: Vector2 = to_player / dist

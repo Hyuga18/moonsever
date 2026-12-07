@@ -119,3 +119,36 @@ const NESTS_WAILERS: int = 2
 const NESTS_WAKE_DIST: float = 25.0
 const NIGHT_LENGTH: float = 600.0
 const NIGHT_BOSS_WAKE_AT: float = 420.0
+
+# Out-of-combat regen (MS-36)
+const REGEN_IDLE_DELAY: float = 4.0
+const REGEN_HP_PER_SEC: float = 4.0
+const REGEN_SPIRIT_PER_SEC: float = 8.0
+
+# Combat feel & attack tokens (MS-35)
+const HITSTOP_LIGHT: float = 0.04
+const HITSTOP_HEAVY: float = 0.06
+const HITSTOP_RESONANCE: float = 0.07
+const HITSTOP_ECLIPSE: float = 0.08
+const HITSTOP_PARRY: float = 0.075
+
+const SHAKE_LIGHT: float = 0.06
+const SHAKE_HEAVY: float = 0.14
+const SHAKE_RESONANCE: float = 0.18
+const SHAKE_ECLIPSE: float = 0.24
+const SHAKE_PARRY: float = 0.16
+const SHAKE_MAX: float = 0.35
+const SHAKE_DECAY: float = 14.0
+
+const KNOCKBACK_LIGHT: float = 3.2
+const KNOCKBACK_RESONANCE: float = 5.5
+const KNOCKBACK_HEAVY: float = 6.2
+const KNOCKBACK_ECLIPSE: float = 7.5
+
+const HUSK_MAX_ATTACK_TOKENS: int = 2
+const HUSK_TOKEN_MAX_DIST: float = 12.0
+const HUSK_CIRCLE_MIN: float = 2.9
+const HUSK_CIRCLE_MAX: float = 4.2
+const HUSK_CIRCLE_SPEED_SCALE: float = 0.72
+
+const RESONANCE_MULT_PRESETS: Array[float] = [1.0, 1.6, 2.2]
