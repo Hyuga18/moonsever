@@ -8,6 +8,8 @@
 [ext_resource type="Script" path="res://scripts/enemies/enemy_spawner.gd" id="6_spawner"]
 [ext_resource type="PackedScene" path="res://scenes/boss/matron.tscn" id="7_matron"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="8_hud"]
+[ext_resource type="Script" path="res://scripts/ui/interact_overlay.gd" id="9_interact"]
+[ext_resource type="Script" path="res://scripts/ui/map_overlay.gd" id="10_map"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.486, 0.243, 0.322, 1)
@@ -68,5 +70,11 @@ script = ExtResource("6_spawner")
 [node name="Matron" parent="." instance=ExtResource("7_matron")]
 
 [node name="Hud" parent="." instance=ExtResource("8_hud")]
+
+[node name="InteractOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("9_interact")
+
+[node name="MapOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("10_map")
 
 [node name="ControlsMenu" parent="." unique_id=475061733 instance=ExtResource("4_controls")]

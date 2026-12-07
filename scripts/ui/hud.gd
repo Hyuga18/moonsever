@@ -130,6 +130,8 @@ class ClashBarView:
 var _hud_root: Control
 var _clock_label: Label
 var _phase_label: Label
+var _blight_label: Label
+var _dawn_label: Label
 var _sandbox_badge: PanelContainer
 var _boss_panel: PanelContainer
 var _boss_phase_label: Label
@@ -147,6 +149,11 @@ var _spirit_value_label: Label
 var _flare_pips: Array[Panel] = []
 var _flare_key_label: Label
 var _flare_count_label: Label
+var _oil_bar_fill: ColorRect
+var _oil_value_label: Label
+var _interact_panel: PanelContainer
+var _interact_label: Label
+var _interact_key_short: String = "F"
 
 var _ember_pill: PanelContainer
 var _ember_pill_label: Label
@@ -176,10 +183,15 @@ var _end_tween: Tween = null
 var _spirit_flash_left: float = 0.0
 var _disp_hp: float = 1.0
 var _disp_spirit: float = 0.5
+var _disp_oil: float = 1.0
 var _disp_boss: float = 1.0
 var _last_flare_charges: int = -1
 var _last_active_style: StringName = &""
 var _last_sandbox_active: bool = false
+var _last_oil_key: String = ""
+var _last_blight_key: String = ""
+var _last_dawn_key: String = ""
+var _last_interact_key: String = ""
 
 
 func _ready() -> void:
@@ -198,6 +210,8 @@ func update_bindings(bindings: Dictionary) -> void:
 	_realm_key_short = _short_key(BindingsStore.action_label(bindings, InputActions.REALM))
 	if _realm_key_label != null:
 		_realm_key_label.text = "[%s]" % _realm_key_short
+	_interact_key_short = _short_key(BindingsStore.action_label(bindings, InputActions.INTERACT))
+	_last_interact_key = ""
 	var form_actions: Array[StringName] = [InputActions.FORM1, InputActions.FORM2, InputActions.FORM3]
 	for i: int in range(mini(_form_rings.size(), form_actions.size())):
 		var next_key: String = _short_key(BindingsStore.action_label(bindings, form_actions[i]))
@@ -257,6 +271,26 @@ func get_phase_text() -> String:
 	return _phase_label.text if _phase_label != null else ""
 
 
+func is_interact_prompt_visible() -> bool:
+	return _interact_panel != null and _interact_panel.is_visible_in_tree()
+
+
+func get_interact_prompt_text() -> String:
+	return _interact_label.text if _interact_label != null else ""
+
+
+func get_oil_text() -> String:
+	return _oil_value_label.text if _oil_value_label != null else ""
+
+
+func get_blight_stage_text() -> String:
+	return _blight_label.text if _blight_label != null else ""
+
+
+func get_dawn_status_text() -> String:
+	return _dawn_label.text if _dawn_label != null else ""
+
+
 func get_outcome_title() -> String:
 	return _end_title.text if _end_title != null else ""
 
@@ -279,6 +313,9 @@ func show_outcome(outcome: StringName, survived_seconds: float, broken_masks: in
 	_end_overlay.visible = true
 	if _clash_panel != null:
 		_clash_panel.visible = false
+	if _interact_panel != null:
+		_interact_panel.visible = false
+	_last_interact_key = ""
 	if _hud_root != null:
 		_hud_root.visible = false
 	if _end_tween != null and _end_tween.is_running():
@@ -299,6 +336,9 @@ func hide_outcome() -> void:
 		_end_overlay.visible = false
 	if _clash_panel != null:
 		_clash_panel.visible = false
+	if _interact_panel != null:
+		_interact_panel.visible = false
+	_last_interact_key = ""
 	if _hud_root != null:
 		_hud_root.visible = true
 
@@ -333,6 +373,29 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 			var st: StyleBoxFlat = _flare_pips[i].get_theme_stylebox("panel") as StyleBoxFlat
 			st.bg_color = _AMBER if filled else Color(0.08, 0.10, 0.16, 0.9)
 			st.border_color = _AMBER if filled else _SURFACE_BORDER
+
+	if _oil_bar_fill != null and _oil_value_label != null:
+		var oil_max: float = maxf(1.0, float(state.get("oil_max", Tuning.LANTERN_OIL_MAX)))
+		var oil: float = clampf(float(state.get("oil", oil_max)), 0.0, oil_max)
+		var oil_state: StringName = state.get("oil_state", NightPressure.OIL_STEADY) as StringName
+		_disp_oil = lerpf(_disp_oil, oil / oil_max, smooth)
+		_oil_bar_fill.anchor_right = _disp_oil
+		var oil_pct: int = int(roundf((oil / oil_max) * 100.0))
+		var oil_key: String = "%s:%d" % [String(oil_state), oil_pct]
+		if oil_key != _last_oil_key:
+			_last_oil_key = oil_key
+			if oil_state == NightPressure.OIL_EMPTY:
+				_oil_bar_fill.color = _REFUSE_COLOR
+				_oil_value_label.text = "OIL OUT · Blights +35%"
+				_oil_value_label.add_theme_color_override("font_color", _REFUSE_COLOR)
+			elif oil_state == NightPressure.OIL_LOW:
+				_oil_bar_fill.color = _EMBER_COLOR
+				_oil_value_label.text = "%d%% · LOW" % oil_pct
+				_oil_value_label.add_theme_color_override("font_color", _EMBER_COLOR)
+			else:
+				_oil_bar_fill.color = _AMBER
+				_oil_value_label.text = "%d%%" % oil_pct
+				_oil_value_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
 
 	var active_style: StringName = state.get("active_style", Arsenal.STYLE_EMBER) as StringName
 	var is_ember: bool = (active_style == Arsenal.STYLE_EMBER)
@@ -383,6 +446,16 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 
 	_update_clash_overlay(state)
 
+	if _interact_panel != null and _interact_label != null:
+		var prompt_text: String = String(state.get("interact_prompt", ""))
+		var clash_shown: bool = _clash_panel != null and _clash_panel.visible
+		var next_interact: String = "" if (prompt_text.is_empty() or clash_shown) else "[%s] %s" % [_interact_key_short, prompt_text]
+		if next_interact != _last_interact_key:
+			_last_interact_key = next_interact
+			_interact_panel.visible = not next_interact.is_empty()
+			if _interact_panel.visible:
+				_interact_label.text = next_interact
+
 	var sandbox_active: bool = bool(state.get("sandbox_active", false))
 	if sandbox_active != _last_sandbox_active:
 		_last_sandbox_active = sandbox_active
@@ -410,6 +483,41 @@ func update_state(state: Dictionary, delta: float = 0.016) -> void:
 	else:
 		_phase_label.text = "Dawn"
 		_phase_label.add_theme_color_override("font_color", _AMBER)
+
+	if _blight_label != null:
+		var blight_stage: int = int(state.get("blight_stage", 0))
+		var blight_name: String = String(state.get("blight_stage_name", "Dusk"))
+		var shrines_lit: int = int(state.get("shrines_kindled", 0))
+		var shrines_total: int = int(state.get("shrines_total", 0))
+		var blight_key: String = "%d:%s:%d:%d" % [blight_stage, blight_name, shrines_lit, shrines_total]
+		if blight_key != _last_blight_key:
+			_last_blight_key = blight_key
+			if shrines_total > 0:
+				_blight_label.text = "Blight: %s · Shrines %d/%d" % [blight_name, shrines_lit, shrines_total]
+			else:
+				_blight_label.text = "Blight: %s" % blight_name
+			var b_col: Color = _TEXT_MUTED
+			if blight_stage >= 3:
+				b_col = _REFUSE_COLOR
+			elif blight_stage == 2:
+				b_col = _EMBER_COLOR
+			elif blight_stage == 1:
+				b_col = _AMBER
+			_blight_label.add_theme_color_override("font_color", b_col)
+
+	if _dawn_label != null:
+		var last_light: bool = bool(state.get("last_light", false))
+		var dawn_mult: float = float(state.get("dawn_mult", 1.0))
+		var dawn_pct: int = maxi(0, int(roundf((dawn_mult - 1.0) * 100.0)))
+		var dawn_key: String = "%s:%d" % ["1" if last_light else "0", dawn_pct]
+		if dawn_key != _last_dawn_key:
+			_last_dawn_key = dawn_key
+			if last_light:
+				_dawn_label.text = "Last Light · +%d%% dmg · Forms upgraded" % dawn_pct
+				_dawn_label.add_theme_color_override("font_color", _REALM_READY_COLOR)
+			else:
+				_dawn_label.text = "Dawn +%d%%" % dawn_pct
+				_dawn_label.add_theme_color_override("font_color", _AMBER if dawn_pct >= 15 else _TEXT_MUTED)
 
 	var show_boss: bool = boss_awake and boss_phase != MatronBrain.PHASE_DEFEATED and boss_phase != MatronBrain.PHASE_ASLEEP
 	_boss_panel.visible = show_boss
@@ -521,32 +629,7 @@ func _mask_pip_border(index: int) -> Color:
 
 
 func _short_key(label: String) -> String:
-	var primary: String = label.split(" / ")[0].strip_edges()
-	match primary.to_lower():
-		"left click":
-			return "LMB"
-		"right click":
-			return "RMB"
-		"middle click":
-			return "MMB"
-		"mouse 4":
-			return "M4"
-		"mouse 5":
-			return "M5"
-		"left shift":
-			return "Shift"
-		"right shift":
-			return "RShift"
-		"left ctrl":
-			return "LCtrl"
-		"right ctrl":
-			return "RCtrl"
-		"left alt":
-			return "LAlt"
-		"right alt":
-			return "RAlt"
-		_:
-			return primary.substr(0, 6) if primary.length() > 6 else primary
+	return BindingsStore.short_key(label)
 
 
 func _make_box(bg: Color, border: Color, border_w: int = 1, radius: int = 8) -> StyleBoxFlat:
@@ -613,10 +696,15 @@ func _build_ui() -> void:
 	clock_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_wrap.add_child(clock_panel)
 
+	var clock_col := VBoxContainer.new()
+	clock_col.add_theme_constant_override("separation", 4)
+	clock_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	clock_panel.add_child(clock_col)
+
 	var clock_row := HBoxContainer.new()
 	clock_row.add_theme_constant_override("separation", 12)
 	clock_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	clock_panel.add_child(clock_row)
+	clock_col.add_child(clock_row)
 
 	_clock_label = Label.new()
 	_clock_label.text = "00:00 / 10:00"
@@ -646,6 +734,23 @@ func _build_ui() -> void:
 	sb_lbl.add_theme_font_size_override("font_size", 11)
 	sb_lbl.add_theme_color_override("font_color", _AMBER)
 	_sandbox_badge.add_child(sb_lbl)
+
+	var pressure_row := HBoxContainer.new()
+	pressure_row.add_theme_constant_override("separation", 14)
+	pressure_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	clock_col.add_child(pressure_row)
+
+	_blight_label = Label.new()
+	_blight_label.text = "Blight: Dusk"
+	_blight_label.add_theme_font_size_override("font_size", 12)
+	_blight_label.add_theme_color_override("font_color", _TEXT_MUTED)
+	pressure_row.add_child(_blight_label)
+
+	_dawn_label = Label.new()
+	_dawn_label.text = "Dawn +0%"
+	_dawn_label.add_theme_font_size_override("font_size", 12)
+	_dawn_label.add_theme_color_override("font_color", _TEXT_MUTED)
+	pressure_row.add_child(_dawn_label)
 
 	_boss_panel = PanelContainer.new()
 	_boss_panel.visible = false
@@ -721,7 +826,7 @@ func _build_ui() -> void:
 	bl_panel.anchor_top = 1.0
 	bl_panel.anchor_bottom = 1.0
 	bl_panel.offset_left = 24.0
-	bl_panel.offset_top = -156.0
+	bl_panel.offset_top = -196.0
 	bl_panel.offset_right = 316.0
 	bl_panel.offset_bottom = -22.0
 	bl_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -800,6 +905,24 @@ func _build_ui() -> void:
 	_flare_key_label.add_theme_font_size_override("font_size", 12)
 	_flare_key_label.add_theme_color_override("font_color", _AMBER)
 	flare_row.add_child(_flare_key_label)
+
+	var oil_row := HBoxContainer.new()
+	bl_col.add_child(oil_row)
+	var oil_lbl := Label.new()
+	oil_lbl.text = "Lantern Oil"
+	oil_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	oil_lbl.add_theme_font_size_override("font_size", 12)
+	oil_lbl.add_theme_color_override("font_color", _TEXT_MUTED)
+	oil_row.add_child(oil_lbl)
+	_oil_value_label = Label.new()
+	_oil_value_label.text = "100%"
+	_oil_value_label.add_theme_font_size_override("font_size", 12)
+	_oil_value_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
+	oil_row.add_child(_oil_value_label)
+
+	var oil_bar: Dictionary = _make_bar_track(8.0, _AMBER)
+	_oil_bar_fill = oil_bar["fill"] as ColorRect
+	bl_col.add_child(oil_bar["track"] as PanelContainer)
 
 	# Bottom-right: Active + carried Styles and 3 radial Form cooldown rings
 	var br_panel := PanelContainer.new()
@@ -938,6 +1061,29 @@ func _build_ui() -> void:
 	_clash_sub.add_theme_font_size_override("font_size", 12)
 	_clash_sub.add_theme_color_override("font_color", _TEXT_MUTED)
 	cl_col.add_child(_clash_sub)
+
+	# Lower-center world interact prompt pill
+	_interact_panel = PanelContainer.new()
+	_interact_panel.visible = false
+	_interact_panel.anchor_left = 0.5
+	_interact_panel.anchor_right = 0.5
+	_interact_panel.anchor_top = 0.78
+	_interact_panel.offset_left = -220.0
+	_interact_panel.offset_right = 220.0
+	_interact_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ip_style: StyleBoxFlat = _make_box(Color(0.055, 0.078, 0.145, 0.92), _FOCUS_AMBER, 1, 10)
+	ip_style.content_margin_left = 18
+	ip_style.content_margin_right = 18
+	ip_style.content_margin_top = 8
+	ip_style.content_margin_bottom = 8
+	_interact_panel.add_theme_stylebox_override("panel", ip_style)
+	_hud_root.add_child(_interact_panel)
+
+	_interact_label = Label.new()
+	_interact_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_interact_label.add_theme_font_size_override("font_size", 14)
+	_interact_label.add_theme_color_override("font_color", _TEXT_PRIMARY)
+	_interact_panel.add_child(_interact_label)
 
 	# Win / lose overlay
 	_end_overlay = Control.new()

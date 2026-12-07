@@ -88,6 +88,27 @@ static func make_cel(
 	return mat
 
 
+static func make_cel_or_standard(
+	albedo: Color,
+	emit: Color = Color.BLACK,
+	emit_energy: float = 0.0,
+	outline_width: float = 0.018,
+	add_outline: bool = true,
+	roughness: float = 0.9,
+) -> Material:
+	var cel: ShaderMaterial = make_cel(albedo, emit, emit_energy, outline_width, add_outline)
+	if cel != null:
+		return cel
+	var std := StandardMaterial3D.new()
+	std.albedo_color = albedo
+	std.roughness = roughness
+	if emit_energy > 0.0:
+		std.emission_enabled = true
+		std.emission = emit
+		std.emission_energy_multiplier = emit_energy
+	return std
+
+
 static func from_standard(
 	src: Material,
 	outline_width: float = 0.018,

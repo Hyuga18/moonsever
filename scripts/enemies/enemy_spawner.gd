@@ -11,6 +11,9 @@ var _player: PlayerController
 var _forms: FormRunner
 var _lantern: LanternController
 var time_scale_fn: Callable = Callable()
+var water_speed_fn: Callable = Callable()
+var enemy_damage_mult_fn: Callable = Callable()
+var enemy_speed_mult_fn: Callable = Callable()
 
 var _nests: Array[Dictionary] = []
 var _husks: Array[HuskEnemy] = []
@@ -115,12 +118,28 @@ func summoned_husk_count() -> int:
 	return count
 
 
-func spawn_wailer_projectile(shooter: Node3D, origin: Vector3, dir_3d: Vector3) -> WailerProjectile:
+func spawn_wailer_projectile(
+	shooter: Node3D,
+	origin: Vector3,
+	dir_3d: Vector3,
+	p_damage: float = Tuning.WAILER_SHOT_DMG,
+) -> WailerProjectile:
 	var proj: WailerProjectile = _ProjectileScene.instantiate() as WailerProjectile
 	add_child(proj)
-	proj.launch(origin, dir_3d, shooter, Tuning.WAILER_SHOT_DMG)
+	proj.launch(origin, dir_3d, shooter, p_damage)
 	_projectiles.append(proj)
 	return proj
+
+
+func get_nest_statuses() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for nest: Dictionary in _nests:
+		out.append({
+			"center": nest["center"],
+			"awake": bool(nest["awake"]),
+			"cleared": bool(nest["cleared"]),
+		})
+	return out
 
 
 func alive_count() -> int:
@@ -215,12 +234,19 @@ func _physics_process(delta: float) -> void:
 		})
 	_husk_tokens = EnemyAI.assign_husk_tokens(token_candidates, _husk_tokens)
 
+	var dmg_mult: float = _enemy_damage_mult()
+	var spd_mult: float = _enemy_speed_mult()
+
 	var any_grabbing: bool = false
 	for h: HuskEnemy in _husks:
 		if not is_instance_valid(h) or h.is_dead():
 			continue
+		if not h.awake and not h.is_in_hitstop():
+			var sleep_d: float = player_xz.distance_to(Vector2(h.global_position.x, h.global_position.z))
+			if sleep_d >= Tuning.NESTS_WAKE_DIST:
+				continue
 		var has_token: bool = _husk_tokens.has(h.get_instance_id())
-		h.step_ai(delta, _player, _forms, has_token, _time_scale_at(h.global_position))
+		h.step_ai(delta, _player, _forms, has_token, _time_scale_at(h.global_position), _water_scale_at(h.global_position), spd_mult, dmg_mult)
 		if is_instance_valid(h) and not h.is_dead() and h.state == EnemyAI.HUSK_GRAB:
 			any_grabbing = true
 	_player.grabbed = any_grabbing
@@ -235,7 +261,11 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(_lantern)
 			else LanternRules.in_light(player_xz, Vector2(w.global_position.x, w.global_position.z))
 		)
-		w.step_ai(delta, _player, in_light, self, _time_scale_at(w.global_position))
+		if not w.awake and not in_light and not w.is_in_hitstop():
+			var sleep_w: float = player_xz.distance_to(Vector2(w.global_position.x, w.global_position.z))
+			if sleep_w >= Tuning.NESTS_WAKE_DIST:
+				continue
+		w.step_ai(delta, _player, in_light, self, _time_scale_at(w.global_position), _water_scale_at(w.global_position), spd_mult, dmg_mult)
 
 	tick_projectiles(delta)
 
@@ -258,6 +288,29 @@ func _time_scale_at(pos: Vector3) -> float:
 	if not is_finite(s):
 		return 1.0
 	return clampf(s, 0.05, 4.0)
+
+
+func _water_scale_at(pos: Vector3) -> float:
+	if not water_speed_fn.is_valid():
+		return 1.0
+	var s: float = float(water_speed_fn.call(Vector2(pos.x, pos.z)))
+	if not is_finite(s):
+		return 1.0
+	return clampf(s, 0.25, 2.0)
+
+
+func _enemy_damage_mult() -> float:
+	if not enemy_damage_mult_fn.is_valid():
+		return 1.0
+	var m: float = float(enemy_damage_mult_fn.call())
+	return clampf(m, 0.25, 3.0) if is_finite(m) else 1.0
+
+
+func _enemy_speed_mult() -> float:
+	if not enemy_speed_mult_fn.is_valid():
+		return 1.0
+	var m: float = float(enemy_speed_mult_fn.call())
+	return clampf(m, 0.25, 2.5) if is_finite(m) else 1.0
 
 
 func _build_nest_beacon(center: Vector2) -> MeshInstance3D:

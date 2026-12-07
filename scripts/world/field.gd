@@ -1,16 +1,18 @@
 class_name YugureField
 extends Node3D
 
-const FIELD_SIZE: float = 200.0
-const FIELD_HALF: float = 100.0
-const GRID_RES: int = 101
+const FIELD_SIZE: float = YugureLayout.FIELD_SIZE
+const FIELD_HALF: float = YugureLayout.FIELD_HALF
+const GRID_RES: int = 161
 const CELL_SIZE: float = 2.0
-const GRASS_COUNT: int = 20000
+const CHUNK_GRID: int = YugureLayout.CHUNK_GRID
+const CHUNK_SIZE: float = YugureLayout.CHUNK_SIZE
+const CHUNK_CELLS: int = 40
+const GRASS_PER_CHUNK: int = 2000
 
-const BOSS_SQUARE_CENTER := Vector2(0.0, 0.0)
-const BOSS_SQUARE_RADIUS: float = 15.0
-const RUIN_CENTER := Vector2(-22.0, 18.0)
-const DEFAULT_PLAYER_SPAWN := Vector2(0.0, 34.0)
+const BOSS_SQUARE_CENTER := YugureLayout.BOSS_SQUARE_CENTER
+const BOSS_SQUARE_RADIUS: float = YugureLayout.BOSS_SQUARE_RADIUS
+const DEFAULT_PLAYER_SPAWN := YugureLayout.DEFAULT_PLAYER_SPAWN
 
 const _GRASS_SHADER_CODE := """
 shader_type spatial;
@@ -40,61 +42,68 @@ void fragment() {
 """
 
 var nest_points: Array[Vector2] = []
+var ruin_islands: Array[Dictionary] = []
+var water_zones: Array[Dictionary] = []
 var boss_square: Dictionary = {"center": BOSS_SQUARE_CENTER, "radius": BOSS_SQUARE_RADIUS}
 var player_spawn: Vector2 = DEFAULT_PLAYER_SPAWN
 var breakables: Breakables
+var interactables: WorldInteractables
 var grass_mesh: MultiMeshInstance3D
+var nav_region: NavigationRegion3D
 
 var _generated_root: Node3D
+var _chunks: Array[Node3D] = []
+var _chunk_grass: Array[MultiMeshInstance3D] = []
+var _active_chunk_flags: PackedByteArray = PackedByteArray()
+var _active_chunk_count: int = 0
+var _last_chunk_coord := Vector2i(-1, -1)
+var _last_keep_boss: bool = false
+var _shared_grass_blade: ArrayMesh
+var _shared_grass_mat: ShaderMaterial
+var _shared_terrain_mat: StandardMaterial3D
+var _shared_water_mat: StandardMaterial3D
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(nav_region):
+		nav_region.enabled = false
+	nav_region = null
+	_chunks.clear()
+	_chunk_grass.clear()
+	grass_mesh = null
 
 
 static func height_at(x: float, z: float) -> float:
-	if not is_finite(x) or not is_finite(z):
-		return 0.0
-	var raw: float = sin(x * 0.055) * cos(z * 0.048) * 2.1 + sin((x + z) * 0.032) * 1.1
-	var p := Vector2(x, z)
-	var boss_blend: float = smoothstep(BOSS_SQUARE_RADIUS + 2.0, BOSS_SQUARE_RADIUS + 13.0, p.distance_to(BOSS_SQUARE_CENTER))
-	var ruin_blend: float = smoothstep(10.5, 18.0, p.distance_to(RUIN_CENTER))
-	return raw * boss_blend * ruin_blend
+	return YugureLayout.height_at(x, z)
 
 
 static func compute_nest_points(seed_value: int) -> Array[Vector2]:
-	var rng := SeededRng.new(seed_value)
+	var layout: Dictionary = YugureLayout.generate(seed_value)
+	var raw: Array = layout["nest_points"] as Array
 	var out: Array[Vector2] = []
-	var base_angle: float = rng.next_float() * TAU
-	var sector_span: float = TAU / float(Tuning.NESTS_COUNT)
-	var min_spawn_dist: float = Tuning.NESTS_WAKE_DIST + 8.0
-
-	for i: int in range(Tuning.NESTS_COUNT):
-		var chosen := Vector2.ZERO
-		var found: bool = false
-		for _attempt: int in range(20):
-			var angle: float = base_angle + (float(i) + 0.15 + rng.next_float() * 0.7) * sector_span
-			var radius: float = lerpf(44.0, 76.0, rng.next_float())
-			var cand := Vector2(cos(angle) * radius, sin(angle) * radius)
-			if absf(cand.x) > FIELD_HALF - 14.0 or absf(cand.y) > FIELD_HALF - 14.0:
-				continue
-			if cand.distance_to(DEFAULT_PLAYER_SPAWN) < min_spawn_dist:
-				continue
-			if cand.distance_to(RUIN_CENTER) < 18.0:
-				continue
-			chosen = cand
-			found = true
-			break
-		if not found:
-			var fallback_angle: float = float(i) * sector_span - PI * 0.5
-			chosen = Vector2(cos(fallback_angle) * 62.0, sin(fallback_angle) * 62.0)
-			if chosen.distance_to(DEFAULT_PLAYER_SPAWN) < min_spawn_dist:
-				chosen = Vector2(cos(fallback_angle + 0.6) * 76.0, sin(fallback_angle + 0.6) * 76.0)
-		out.append(chosen)
+	for p: Variant in raw:
+		out.append(p as Vector2)
 	return out
 
 
 func build(seed_value: int) -> Dictionary:
+	if is_instance_valid(nav_region):
+		nav_region.enabled = false
+		nav_region = null
 	if is_instance_valid(_generated_root):
 		if _generated_root.get_parent() == self:
 			remove_child(_generated_root)
 		_generated_root.queue_free()
+
+	_chunks.clear()
+	_chunk_grass.clear()
+	_active_chunk_flags.resize(CHUNK_GRID * CHUNK_GRID)
+	_active_chunk_flags.fill(1)
+	_active_chunk_count = CHUNK_GRID * CHUNK_GRID
+	_last_chunk_coord = Vector2i(-1, -1)
+	_last_keep_boss = false
+	grass_mesh = null
+
 	_generated_root = Node3D.new()
 	_generated_root.name = "Generated"
 	add_child(_generated_root)
@@ -107,104 +116,160 @@ func build(seed_value: int) -> Dictionary:
 	else:
 		breakables.clear_all()
 
-	nest_points = compute_nest_points(seed_value)
-	boss_square = {"center": BOSS_SQUARE_CENTER, "radius": BOSS_SQUARE_RADIUS}
-	player_spawn = DEFAULT_PLAYER_SPAWN
+	interactables = get_node_or_null("Interactables") as WorldInteractables
+	if interactables == null:
+		interactables = WorldInteractables.new()
+		interactables.name = "Interactables"
+		add_child(interactables)
+	else:
+		interactables.clear_all()
 
-	_build_terrain()
+	var layout: Dictionary = YugureLayout.generate(seed_value)
+	nest_points.clear()
+	for p: Variant in layout["nest_points"] as Array:
+		nest_points.append(p as Vector2)
+	ruin_islands.clear()
+	for isl: Variant in layout["ruin_islands"] as Array:
+		ruin_islands.append(isl as Dictionary)
+	water_zones.clear()
+	for wz: Variant in layout["water_zones"] as Array:
+		water_zones.append(wz as Dictionary)
+	boss_square = layout["boss_square"] as Dictionary
+	player_spawn = layout["player_spawn"] as Vector2
+
+	_ensure_shared_resources()
+	var heights: PackedFloat32Array = _build_terrain_collider()
 	_build_perimeter_walls()
+	_build_chunks(seed_value, heights)
 	_build_boss_square()
-	_build_ruin_island()
+	_build_ruin_islands(seed_value)
+	_build_water_planes()
 	_build_spawn_approach_props()
-	_build_grass(seed_value)
+	interactables.build_from_layout(layout)
+	_bake_navigation()
+	update_active_chunks(player_spawn, false)
 
-	return {
-		"nest_points": nest_points,
-		"boss_square": boss_square,
-		"player_spawn": player_spawn,
-	}
+	return layout
 
 
-func _build_terrain() -> void:
+func water_speed_scale_at(pos_xz: Vector2) -> float:
+	return YugureLayout.water_speed_scale(pos_xz, water_zones)
+
+
+func chunk_count() -> int:
+	return _chunks.size()
+
+
+func get_active_chunk_count() -> int:
+	return _active_chunk_count
+
+
+func is_chunk_active(coord: Vector2i) -> bool:
+	if coord.x < 0 or coord.x >= CHUNK_GRID or coord.y < 0 or coord.y >= CHUNK_GRID:
+		return false
+	var idx: int = coord.y * CHUNK_GRID + coord.x
+	if idx < 0 or idx >= _active_chunk_flags.size():
+		return false
+	return _active_chunk_flags[idx] != 0
+
+
+func total_grass_count() -> int:
+	var total: int = 0
+	for mi: MultiMeshInstance3D in _chunk_grass:
+		if is_instance_valid(mi) and mi.multimesh != null:
+			var mm: MultiMesh = mi.multimesh
+			total += mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+	return total
+
+
+func update_active_chunks(player_xz: Vector2, keep_boss_square: bool = false) -> void:
+	if _chunks.is_empty():
+		return
+	var center: Vector2i = YugureLayout.chunk_of(player_xz)
+	if center == _last_chunk_coord and keep_boss_square == _last_keep_boss:
+		return
+	_last_chunk_coord = center
+	_last_keep_boss = keep_boss_square
+
+	var active: int = 0
+	for cz: int in range(CHUNK_GRID):
+		for cx: int in range(CHUNK_GRID):
+			var idx: int = cz * CHUNK_GRID + cx
+			var on: bool = YugureLayout.is_chunk_active_for(Vector2i(cx, cz), center, keep_boss_square)
+			_active_chunk_flags[idx] = 1 if on else 0
+			var node: Node3D = _chunks[idx]
+			if is_instance_valid(node):
+				node.visible = on
+			if on:
+				active += 1
+	_active_chunk_count = active
+	if is_instance_valid(breakables):
+		breakables.update_chunk_visibility(_active_chunk_flags, CHUNK_GRID)
+	if is_instance_valid(interactables):
+		interactables.update_chunk_visibility(_active_chunk_flags, CHUNK_GRID)
+
+
+func _ensure_shared_resources() -> void:
+	if _shared_terrain_mat == null:
+		_shared_terrain_mat = StandardMaterial3D.new()
+		_shared_terrain_mat.vertex_color_use_as_albedo = true
+		_shared_terrain_mat.roughness = 0.94
+
+	if _shared_water_mat == null:
+		_shared_water_mat = StandardMaterial3D.new()
+		_shared_water_mat.albedo_color = Color(0.16, 0.34, 0.44, 0.72)
+		_shared_water_mat.emission_enabled = true
+		_shared_water_mat.emission = Color(0.18, 0.36, 0.48, 1.0)
+		_shared_water_mat.emission_energy_multiplier = 0.25
+		_shared_water_mat.roughness = 0.16
+		_shared_water_mat.metallic = 0.15
+		_shared_water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	if _shared_grass_blade == null:
+		var blade_verts := PackedVector3Array([
+			Vector3(-0.045, 0.0, 0.0),
+			Vector3(0.045, 0.0, 0.0),
+			Vector3(0.0, 0.85, 0.0),
+		])
+		var blade_normals := PackedVector3Array([
+			Vector3(0.0, 0.35, 0.94).normalized(),
+			Vector3(0.0, 0.35, 0.94).normalized(),
+			Vector3(0.0, 0.35, 0.94).normalized(),
+		])
+		var blade_uvs := PackedVector2Array([
+			Vector2(0.0, 0.0),
+			Vector2(1.0, 0.0),
+			Vector2(0.5, 1.0),
+		])
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = blade_verts
+		arrays[Mesh.ARRAY_NORMAL] = blade_normals
+		arrays[Mesh.ARRAY_TEX_UV] = blade_uvs
+		_shared_grass_blade = ArrayMesh.new()
+		_shared_grass_blade.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	if _shared_grass_mat == null:
+		var shader := Shader.new()
+		shader.code = _GRASS_SHADER_CODE
+		_shared_grass_mat = ShaderMaterial.new()
+		_shared_grass_mat.shader = shader
+
+
+func _build_terrain_collider() -> PackedFloat32Array:
 	var body := StaticBody3D.new()
 	body.name = "TerrainBody"
 	body.collision_layer = Tuning.LAYER_WORLD
 	body.collision_mask = 0
 	_generated_root.add_child(body)
 
-	var vert_count: int = GRID_RES * GRID_RES
 	var heights := PackedFloat32Array()
-	heights.resize(vert_count)
-	var verts := PackedVector3Array()
-	verts.resize(vert_count)
-	var normals := PackedVector3Array()
-	normals.resize(vert_count)
-	var colors := PackedColorArray()
-	colors.resize(vert_count)
-
-	var col_field := Color(0.16, 0.19, 0.24, 1.0)
-	var col_hill := Color(0.21, 0.24, 0.30, 1.0)
-	var col_stone := Color(0.28, 0.30, 0.35, 1.0)
-	var col_ruin := Color(0.24, 0.22, 0.21, 1.0)
-
+	heights.resize(GRID_RES * GRID_RES)
 	for iz: int in range(GRID_RES):
 		var z: float = -FIELD_HALF + float(iz) * CELL_SIZE
 		for ix: int in range(GRID_RES):
 			var x: float = -FIELD_HALF + float(ix) * CELL_SIZE
-			var idx: int = iz * GRID_RES + ix
-			var y: float = height_at(x, z)
-			heights[idx] = y
-			verts[idx] = Vector3(x, y, z)
-
-			var dx: float = height_at(x + 0.5, z) - height_at(x - 0.5, z)
-			var dz: float = height_at(x, z + 0.5) - height_at(x, z - 0.5)
-			normals[idx] = Vector3(-dx, 1.0, -dz).normalized()
-
-			var p := Vector2(x, z)
-			var c: Color = col_field.lerp(col_hill, clampf((y + 2.5) / 5.0, 0.0, 1.0))
-			var boss_t: float = 1.0 - smoothstep(BOSS_SQUARE_RADIUS - 1.0, BOSS_SQUARE_RADIUS + 2.0, p.distance_to(BOSS_SQUARE_CENTER))
-			c = c.lerp(col_stone, boss_t)
-			var ruin_t: float = 1.0 - smoothstep(7.0, 11.5, p.distance_to(RUIN_CENTER))
-			c = c.lerp(col_ruin, ruin_t)
-			colors[idx] = c
-
-	var quads: int = (GRID_RES - 1) * (GRID_RES - 1)
-	var indices := PackedInt32Array()
-	indices.resize(quads * 6)
-	var cursor: int = 0
-	for iz: int in range(GRID_RES - 1):
-		for ix: int in range(GRID_RES - 1):
-			var tl: int = iz * GRID_RES + ix
-			var tr: int = tl + 1
-			var bl: int = tl + GRID_RES
-			var br: int = bl + 1
-			indices[cursor] = tl
-			indices[cursor + 1] = tr
-			indices[cursor + 2] = br
-			indices[cursor + 3] = tl
-			indices[cursor + 4] = br
-			indices[cursor + 5] = bl
-			cursor += 6
-
-	var arrays: Array = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = indices
-
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.94
-
-	var mi := MeshInstance3D.new()
-	mi.name = "TerrainMesh"
-	mi.mesh = mesh
-	mi.material_override = mat
-	body.add_child(mi)
+			heights[iz * GRID_RES + ix] = height_at(x, z)
 
 	var hm := HeightMapShape3D.new()
 	hm.map_width = GRID_RES
@@ -216,6 +281,7 @@ func _build_terrain() -> void:
 	col.shape = hm
 	col.scale = Vector3(CELL_SIZE, 1.0, CELL_SIZE)
 	body.add_child(col)
+	return heights
 
 
 func _build_perimeter_walls() -> void:
@@ -240,33 +306,189 @@ func _build_perimeter_walls() -> void:
 		wall_body.add_child(col)
 
 
+func _build_chunks(seed_value: int, heights: PackedFloat32Array) -> void:
+	var chunks_root := Node3D.new()
+	chunks_root.name = "Chunks"
+	_generated_root.add_child(chunks_root)
+
+	for cz: int in range(CHUNK_GRID):
+		for cx: int in range(CHUNK_GRID):
+			var coord := Vector2i(cx, cz)
+			var chunk := Node3D.new()
+			chunk.name = "Chunk_%d_%d" % [cx, cz]
+			chunks_root.add_child(chunk)
+			_chunks.append(chunk)
+
+			_build_chunk_terrain_mesh(chunk, coord, heights)
+			var gm: MultiMeshInstance3D = _build_chunk_grass(chunk, coord, seed_value)
+			_chunk_grass.append(gm)
+			if cx == 2 and cz == 2:
+				grass_mesh = gm
+
+
+func _build_chunk_terrain_mesh(chunk: Node3D, coord: Vector2i, heights: PackedFloat32Array) -> void:
+	var bounds: Rect2 = YugureLayout.chunk_bounds(coord)
+	var verts_side: int = CHUNK_CELLS + 1
+	var vert_count: int = verts_side * verts_side
+
+	var verts := PackedVector3Array()
+	verts.resize(vert_count)
+	var normals := PackedVector3Array()
+	normals.resize(vert_count)
+	var colors := PackedColorArray()
+	colors.resize(vert_count)
+
+	var col_field := Color(0.16, 0.19, 0.24, 1.0)
+	var col_hill := Color(0.21, 0.24, 0.30, 1.0)
+	var col_terrace := Color(0.18, 0.23, 0.24, 1.0)
+	var col_river := Color(0.25, 0.24, 0.23, 1.0)
+	var col_stone := Color(0.28, 0.30, 0.35, 1.0)
+	var col_ruin := Color(0.24, 0.22, 0.21, 1.0)
+
+	var gx_base: int = coord.x * CHUNK_CELLS
+	var gz_base: int = coord.y * CHUNK_CELLS
+	for iz: int in range(verts_side):
+		var gz: int = gz_base + iz
+		var z: float = bounds.position.y + float(iz) * CELL_SIZE
+		var gz_u: int = maxi(0, gz - 1)
+		var gz_d: int = mini(GRID_RES - 1, gz + 1)
+		var z_span: float = maxf(CELL_SIZE, float(gz_d - gz_u) * CELL_SIZE)
+		for ix: int in range(verts_side):
+			var gx: int = gx_base + ix
+			var x: float = bounds.position.x + float(ix) * CELL_SIZE
+			var idx: int = iz * verts_side + ix
+			var y: float = heights[gz * GRID_RES + gx]
+			verts[idx] = Vector3(x, y, z)
+
+			var gx_l: int = maxi(0, gx - 1)
+			var gx_r: int = mini(GRID_RES - 1, gx + 1)
+			var x_span: float = maxf(CELL_SIZE, float(gx_r - gx_l) * CELL_SIZE)
+			var dx: float = (heights[gz * GRID_RES + gx_r] - heights[gz * GRID_RES + gx_l]) / x_span
+			var dz: float = (heights[gz_d * GRID_RES + gx] - heights[gz_u * GRID_RES + gx]) / z_span
+			normals[idx] = Vector3(-dx, 1.0, -dz).normalized()
+
+			var p := Vector2(x, z)
+			var c: Color = col_field.lerp(col_hill, clampf((y + 2.5) / 5.0, 0.0, 1.0))
+			c = c.lerp(col_terrace, YugureLayout.terrace_blend(x, z) * 0.75)
+			c = c.lerp(col_river, YugureLayout.river_blend(x, z) * 0.85)
+			var boss_t: float = 1.0 - smoothstep(BOSS_SQUARE_RADIUS - 1.0, BOSS_SQUARE_RADIUS + 2.0, p.distance_to(BOSS_SQUARE_CENTER))
+			c = c.lerp(col_stone, boss_t)
+			for isl: Dictionary in ruin_islands:
+				var ic: Vector2 = isl["center"] as Vector2
+				var ir: float = float(isl["radius"])
+				if p.distance_squared_to(ic) < (ir + 2.0) * (ir + 2.0):
+					var ruin_t: float = 1.0 - smoothstep(ir - 4.0, ir + 1.0, p.distance_to(ic))
+					c = c.lerp(col_ruin, ruin_t * 0.85)
+			colors[idx] = c
+
+	var quads: int = CHUNK_CELLS * CHUNK_CELLS
+	var indices := PackedInt32Array()
+	indices.resize(quads * 6)
+	var cursor: int = 0
+	for iz: int in range(CHUNK_CELLS):
+		for ix: int in range(CHUNK_CELLS):
+			var tl: int = iz * verts_side + ix
+			var tr: int = tl + 1
+			var bl: int = tl + verts_side
+			var br: int = bl + 1
+			indices[cursor] = tl
+			indices[cursor + 1] = tr
+			indices[cursor + 2] = br
+			indices[cursor + 3] = tl
+			indices[cursor + 4] = br
+			indices[cursor + 5] = bl
+			cursor += 6
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "TerrainMesh"
+	mi.mesh = mesh
+	mi.material_override = _shared_terrain_mat
+	chunk.add_child(mi)
+
+
+func _build_chunk_grass(chunk: Node3D, coord: Vector2i, seed_value: int) -> MultiMeshInstance3D:
+	var bounds: Rect2 = YugureLayout.chunk_bounds(coord)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _shared_grass_blade
+	mm.instance_count = GRASS_PER_CHUNK
+
+	var chunk_seed: int = seed_value ^ ((coord.x + 1) * 73856093) ^ ((coord.y + 1) * 19349663) ^ 0x5A17
+	var rng := SeededRng.new(chunk_seed)
+	var boss_clear_sq: float = (BOSS_SQUARE_RADIUS + 1.4) * (BOSS_SQUARE_RADIUS + 1.4)
+	var min_x: float = maxf(-FIELD_HALF + 2.0, bounds.position.x)
+	var max_x: float = minf(FIELD_HALF - 2.0, bounds.end.x)
+	var min_z: float = maxf(-FIELD_HALF + 2.0, bounds.position.y)
+	var max_z: float = minf(FIELD_HALF - 2.0, bounds.end.y)
+	var span_x: float = maxf(1.0, max_x - min_x)
+	var span_z: float = maxf(1.0, max_z - min_z)
+
+	var placed: int = 0
+	var attempts: int = 0
+	var max_attempts: int = GRASS_PER_CHUNK * 8
+	while placed < GRASS_PER_CHUNK and attempts < max_attempts:
+		attempts += 1
+		var gx: float = min_x + rng.next_float() * span_x
+		var gz: float = min_z + rng.next_float() * span_z
+		if gx * gx + gz * gz < boss_clear_sq:
+			continue
+		var gp := Vector2(gx, gz)
+		if YugureLayout.is_in_water(gp, water_zones):
+			continue
+		if _inside_ruin_clearing(gp):
+			continue
+		_place_grass_blade(mm, placed, gx, gz, rng)
+		placed += 1
+
+	if placed < GRASS_PER_CHUNK:
+		mm.visible_instance_count = placed
+
+	var mi := MultiMeshInstance3D.new()
+	mi.name = "SilverGrass"
+	mi.multimesh = mm
+	mi.material_override = _shared_grass_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(bounds.position.x - 0.4, -6.0, bounds.position.y - 0.4), Vector3(CHUNK_SIZE + 0.8, 16.0, CHUNK_SIZE + 0.8))
+	chunk.add_child(mi)
+	return mi
+
+
+func _inside_ruin_clearing(p: Vector2) -> bool:
+	for isl: Dictionary in ruin_islands:
+		var ic: Vector2 = isl["center"] as Vector2
+		var clear_r: float = float(isl["radius"]) - 2.5
+		if p.distance_squared_to(ic) < clear_r * clear_r:
+			return true
+	return false
+
+
+func _place_grass_blade(mm: MultiMesh, idx: int, gx: float, gz: float, rng: SeededRng) -> void:
+	var gy: float = height_at(gx, gz)
+	var yaw: float = rng.next_float() * TAU
+	var h_scale: float = lerpf(0.65, 1.35, rng.next_float())
+	var w_scale: float = lerpf(0.8, 1.3, rng.next_float())
+	var basis: Basis = Basis(Vector3.UP, yaw).scaled_local(Vector3(w_scale, h_scale, 1.0))
+	mm.set_instance_transform(idx, Transform3D(basis, Vector3(gx, gy, gz)))
+
+
 func _build_boss_square() -> void:
 	var root := Node3D.new()
 	root.name = "BossSquare"
 	_generated_root.add_child(root)
 
-	var curb_mat: Material = CelMaterials.make_cel(Color(0.29, 0.31, 0.37, 1.0), Color.BLACK, 0.0, 0.0, false)
-	if curb_mat == null:
-		var cm := StandardMaterial3D.new()
-		cm.albedo_color = Color(0.38, 0.40, 0.46, 1.0)
-		cm.roughness = 0.9
-		curb_mat = cm
-
-	var post_mat: Material = CelMaterials.make_cel(Color(0.18, 0.14, 0.12, 1.0), Color.BLACK, 0.0, 0.016, true)
-	if post_mat == null:
-		var pm := StandardMaterial3D.new()
-		pm.albedo_color = Color(0.20, 0.16, 0.15, 1.0)
-		pm.roughness = 0.88
-		post_mat = pm
-
-	var mask_mat: Material = CelMaterials.make_cel(Color(0.86, 0.83, 0.76, 1.0), Color(0.75, 0.72, 0.68, 1.0), 0.35, 0.014, true)
-	if mask_mat == null:
-		var mm := StandardMaterial3D.new()
-		mm.albedo_color = Color(0.88, 0.86, 0.82, 1.0)
-		mm.emission_enabled = true
-		mm.emission = Color(0.75, 0.72, 0.68, 1.0)
-		mm.emission_energy_multiplier = 0.45
-		mask_mat = mm
+	var curb_mat: Material = CelMaterials.make_cel_or_standard(Color(0.29, 0.31, 0.37, 1.0), Color.BLACK, 0.0, 0.0, false, 0.9)
+	var post_mat: Material = CelMaterials.make_cel_or_standard(Color(0.18, 0.14, 0.12, 1.0), Color.BLACK, 0.0, 0.016, true, 0.88)
+	var mask_mat: Material = CelMaterials.make_cel_or_standard(Color(0.86, 0.83, 0.76, 1.0), Color(0.75, 0.72, 0.68, 1.0), 0.35, 0.014, true, 0.85)
 
 	var ring_count: int = 16
 	for i: int in range(ring_count):
@@ -274,7 +496,6 @@ func _build_boss_square() -> void:
 		var pos := Vector3(cos(angle) * BOSS_SQUARE_RADIUS, 0.0, sin(angle) * BOSS_SQUARE_RADIUS)
 		var rot_y: float = -angle + PI * 0.5
 
-		# Low curb block marking the 30 m diameter circle
 		var curb := MeshInstance3D.new()
 		var curb_box := BoxMesh.new()
 		curb_box.size = Vector3(5.6, 0.18, 0.45)
@@ -357,83 +578,48 @@ func _add_torii_gate(parent: Node3D, gate_name: String, pos: Vector3, rot_y: flo
 		breakables.add_prop(Breakables.KIND_STONE_LANTERN, Vector3(l_pos.x, height_at(l_pos.x, l_pos.z), l_pos.z), rot_y)
 
 
-func _build_ruin_island() -> void:
-	var root := Node3D.new()
-	root.name = "RuinIsland"
-	root.position = Vector3(RUIN_CENTER.x, 0.0, RUIN_CENTER.y)
-	_generated_root.add_child(root)
+func _build_ruin_islands(seed_value: int) -> void:
+	var col_root := Node3D.new()
+	col_root.name = "RuinColliders"
+	_generated_root.add_child(col_root)
 
-	var wall_mat: Material = CelMaterials.make_cel(Color(0.24, 0.21, 0.19, 1.0), Color.BLACK, 0.0, 0.016, true)
-	if wall_mat == null:
-		var wm := StandardMaterial3D.new()
-		wm.albedo_color = Color(0.25, 0.23, 0.22, 1.0)
-		wm.roughness = 0.92
-		wall_mat = wm
+	var rng := SeededRng.new(seed_value ^ 0x3C6E)
+	for isl: Dictionary in ruin_islands:
+		var chunk_coord: Vector2i = isl["chunk"] as Vector2i
+		var chunk_node: Node3D = _chunks[chunk_coord.y * CHUNK_GRID + chunk_coord.x]
+		YugureRuinBuilders.build_island(isl, col_root, chunk_node, breakables, rng)
 
-	var beam_mat: Material = CelMaterials.make_cel(Color(0.17, 0.13, 0.10, 1.0), Color.BLACK, 0.0, 0.014, true)
-	if beam_mat == null:
-		var bm_std := StandardMaterial3D.new()
-		bm_std.albedo_color = Color(0.18, 0.14, 0.12, 1.0)
-		bm_std.roughness = 0.88
-		beam_mat = bm_std
 
-	var walls := StaticBody3D.new()
-	walls.name = "FarmhouseWalls"
-	walls.collision_layer = Tuning.LAYER_WORLD
-	walls.collision_mask = 0
-	root.add_child(walls)
-
-	# 10x8 m gray-box farmhouse with north and east doorway gaps for breakable paper doors
-	var wall_specs: Array[Dictionary] = [
-		{"pos": Vector3(0.0, 1.6, 4.0), "size": Vector3(10.0, 3.2, 0.45)},    # south wall
-		{"pos": Vector3(-5.0, 1.6, 0.0), "size": Vector3(0.45, 3.2, 8.0)},    # west wall
-		{"pos": Vector3(-2.95, 1.6, -4.0), "size": Vector3(4.1, 3.2, 0.45)},  # north-west
-		{"pos": Vector3(2.95, 1.6, -4.0), "size": Vector3(4.1, 3.2, 0.45)},   # north-east
-		{"pos": Vector3(5.0, 1.6, -2.45), "size": Vector3(0.45, 3.2, 3.1)},   # east-north
-		{"pos": Vector3(5.0, 1.6, 2.45), "size": Vector3(0.45, 3.2, 3.1)},    # east-south
-	]
-	for spec: Dictionary in wall_specs:
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = spec["size"] as Vector3
-		col.shape = shape
-		col.position = spec["pos"] as Vector3
-		walls.add_child(col)
+func _build_water_planes() -> void:
+	for zone: Dictionary in water_zones:
+		var chunk_coord: Vector2i = zone["chunk"] as Vector2i
+		var chunk_node: Node3D = _chunks[chunk_coord.y * CHUNK_GRID + chunk_coord.x]
+		var center: Vector2 = zone["center"] as Vector2
+		var surface_y: float = float(zone["surface_y"])
 
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = spec["size"] as Vector3
-		mi.mesh = bm
-		mi.position = spec["pos"] as Vector3
-		mi.material_override = wall_mat
-		walls.add_child(mi)
-
-	# Overhead broken rafter beams
-	for rx: float in [-3.5, 0.0, 3.5]:
-		var beam := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.28, 0.28, 9.2)
-		beam.mesh = bm
-		beam.position = Vector3(rx, 3.35, 0.0)
-		beam.material_override = beam_mat
-		root.add_child(beam)
-
-	# Breakable paper doors inside the two doorway gaps
-	var base := Vector3(RUIN_CENTER.x, 0.0, RUIN_CENTER.y)
-	breakables.add_prop(Breakables.KIND_PAPER_DOOR, base + Vector3(0.0, 0.0, -4.0), 0.0)
-	breakables.add_prop(Breakables.KIND_PAPER_DOOR, base + Vector3(5.0, 0.0, 0.0), PI * 0.5)
-
-	# Yard fence lines + gate stone lanterns
-	for fx: float in [-6.8, -4.0, 4.0, 6.8]:
-		breakables.add_prop(Breakables.KIND_FENCE, base + Vector3(fx, 0.0, -8.0), 0.0)
-	for fz: float in [-5.2, 5.2]:
-		breakables.add_prop(Breakables.KIND_FENCE, base + Vector3(8.5, 0.0, fz), PI * 0.5)
-	breakables.add_prop(Breakables.KIND_STONE_LANTERN, base + Vector3(-1.8, 0.0, -8.2), 0.0)
-	breakables.add_prop(Breakables.KIND_STONE_LANTERN, base + Vector3(1.8, 0.0, -8.2), 0.0)
+		mi.name = "Water_%s" % [String(zone["kind"])]
+		mi.material_override = _shared_water_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if zone.has("radius"):
+			var disc := CylinderMesh.new()
+			var r: float = float(zone["radius"])
+			disc.top_radius = r
+			disc.bottom_radius = r
+			disc.height = 0.04
+			disc.radial_segments = 28
+			mi.mesh = disc
+			mi.position = Vector3(center.x, surface_y, center.y)
+		else:
+			var hs: Vector2 = zone["half_size"] as Vector2
+			var plane := PlaneMesh.new()
+			plane.size = hs * 2.0
+			mi.mesh = plane
+			mi.position = Vector3(center.x, surface_y, center.y)
+		chunk_node.add_child(mi)
 
 
 func _build_spawn_approach_props() -> void:
-	# Line the southern path from player_spawn (0, 34) toward the boss square so breakables are immediately reachable.
 	for x_sign: float in [-1.0, 1.0]:
 		var fx: float = x_sign * 4.5
 		var fz: float = 27.0
@@ -443,69 +629,35 @@ func _build_spawn_approach_props() -> void:
 		breakables.add_prop(Breakables.KIND_STONE_LANTERN, Vector3(lx, height_at(lx, lz), lz), 0.0)
 
 
-func _build_grass(seed_value: int) -> void:
-	var blade_verts := PackedVector3Array([
-		Vector3(-0.045, 0.0, 0.0),
-		Vector3(0.045, 0.0, 0.0),
-		Vector3(0.0, 0.85, 0.0),
-	])
-	var blade_normals := PackedVector3Array([
-		Vector3(0.0, 0.35, 0.94).normalized(),
-		Vector3(0.0, 0.35, 0.94).normalized(),
-		Vector3(0.0, 0.35, 0.94).normalized(),
-	])
-	var blade_uvs := PackedVector2Array([
-		Vector2(0.0, 0.0),
-		Vector2(1.0, 0.0),
-		Vector2(0.5, 1.0),
-	])
-	var arrays: Array = []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = blade_verts
-	arrays[Mesh.ARRAY_NORMAL] = blade_normals
-	arrays[Mesh.ARRAY_TEX_UV] = blade_uvs
+func _bake_navigation() -> void:
+	nav_region = NavigationRegion3D.new()
+	nav_region.name = "NavRegion"
+	var nav_mesh := NavigationMesh.new()
+	nav_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nav_mesh.geometry_collision_mask = Tuning.LAYER_WORLD
+	# Exact integer voxel ratios matching project.godot map cell_size (0.6) and cell_height (0.25) avoid edge/precision warnings.
+	nav_mesh.cell_size = 0.6
+	nav_mesh.cell_height = 0.25
+	nav_mesh.agent_radius = 0.6
+	nav_mesh.agent_height = 2.0
+	nav_mesh.agent_max_climb = 0.5
+	nav_mesh.agent_max_slope = 45.0
+	nav_mesh.region_min_size = 8.0
+	nav_mesh.region_merge_size = 20.0
+	_generated_root.add_child(nav_region)
 
-	var blade_mesh := ArrayMesh.new()
-	blade_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = blade_mesh
-	mm.instance_count = GRASS_COUNT
-
-	var rng := SeededRng.new(seed_value ^ 0x5A17)
-	var boss_clear_sq: float = (BOSS_SQUARE_RADIUS + 1.4) * (BOSS_SQUARE_RADIUS + 1.4)
-	var ruin_clear_sq: float = 8.2 * 8.2
-	var placed: int = 0
-	var span: float = FIELD_SIZE - 4.0
-
-	while placed < GRASS_COUNT:
-		var gx: float = -FIELD_HALF + 2.0 + rng.next_float() * span
-		var gz: float = -FIELD_HALF + 2.0 + rng.next_float() * span
-		if gx * gx + gz * gz < boss_clear_sq:
-			continue
-		var rx: float = gx - RUIN_CENTER.x
-		var rz: float = gz - RUIN_CENTER.y
-		if rx * rx + rz * rz < ruin_clear_sq:
-			continue
-
-		var gy: float = height_at(gx, gz)
-		var yaw: float = rng.next_float() * TAU
-		var h_scale: float = lerpf(0.65, 1.35, rng.next_float())
-		var w_scale: float = lerpf(0.8, 1.3, rng.next_float())
-		var basis: Basis = Basis(Vector3.UP, yaw).scaled_local(Vector3(w_scale, h_scale, 1.0))
-		mm.set_instance_transform(placed, Transform3D(basis, Vector3(gx, gy, gz)))
-		placed += 1
-
-	var shader := Shader.new()
-	shader.code = _GRASS_SHADER_CODE
-	var mat := ShaderMaterial.new()
-	mat.shader = shader
-
-	grass_mesh = MultiMeshInstance3D.new()
-	grass_mesh.name = "SilverGrass"
-	grass_mesh.multimesh = mm
-	grass_mesh.material_override = mat
-	grass_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	grass_mesh.custom_aabb = AABB(Vector3(-FIELD_HALF, -6.0, -FIELD_HALF), Vector3(FIELD_SIZE, 16.0, FIELD_SIZE))
-	_generated_root.add_child(grass_mesh)
+	if not is_inside_tree():
+		nav_region.navigation_mesh = nav_mesh
+		return
+	var world: World3D = get_world_3d()
+	if world == null:
+		nav_region.navigation_mesh = nav_mesh
+		return
+	var map_rid: RID = world.navigation_map
+	if map_rid.is_valid():
+		NavigationServer3D.map_set_cell_size(map_rid, nav_mesh.cell_size)
+		NavigationServer3D.map_set_cell_height(map_rid, nav_mesh.cell_height)
+	var source_geom := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nav_mesh, source_geom, _generated_root)
+	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, source_geom)
+	nav_region.navigation_mesh = nav_mesh

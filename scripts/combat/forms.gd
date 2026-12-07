@@ -22,6 +22,10 @@ var arsenal: Arsenal = Arsenal.new()
 var marks: Dictionary = {}
 var light_mult_fn: Callable = Callable()
 var realm_charge_fn: Callable = Callable()
+var damage_mult_fn: Callable = Callable()
+var last_light_fn: Callable = Callable()
+var spirit_gain_mult: float = 1.0
+var realm_gain_mult: float = 1.0
 var resonance_window_mult: float = 1.0
 
 var _player: PlayerController
@@ -71,6 +75,8 @@ func reset_state() -> void:
 	_clear_spawned_nodes()
 	arsenal = Arsenal.new()
 	marks.clear()
+	spirit_gain_mult = 1.0
+	realm_gain_mult = 1.0
 	_combo_index = 0
 	_last_swing_start = -100.0
 	_last_swing_duration = 0.0
@@ -283,6 +289,8 @@ func _handle_form1(now: float, buffered: bool = false) -> void:
 
 	var origin := Vector2(_player.global_position.x, _player.global_position.z)
 	var arc_deg: float = Tuning.EMBER_F1_ARC_DEG if is_ember else Tuning.MOON_F1_ARC_DEG
+	if _is_last_light():
+		arc_deg *= Tuning.LAST_LIGHT_ARC_MULT
 	var base_dmg: float = Tuning.EMBER_F1_DMG if is_ember else Tuning.MOON_F1_DMG
 
 	var vfx_color: Color = _GOLD_COLOR if is_res else (_EMBER_COLOR if is_ember else _MOON_COLOR)
@@ -362,7 +370,7 @@ func _handle_form2(delta: float, now: float) -> void:
 		if not _charging_orb:
 			if arsenal.cooldown_left(2, now) > 0.0:
 				return
-			if not _player.stats.infinite_spirit and _player.stats.spirit < Tuning.EMBER_F2_COST:
+			if not _player.stats.infinite_spirit and _player.stats.spirit < arsenal.form_cost(Arsenal.STYLE_EMBER, 2):
 				if Input.is_action_just_pressed(InputActions.FORM2):
 					spirit_refused.emit()
 				return
@@ -392,11 +400,12 @@ func _handle_form2(delta: float, now: float) -> void:
 		var orb_dmg: float = lerpf(Tuning.EMBER_F2_DMG_MIN, Tuning.EMBER_F2_DMG_MAX, charge_ratio)
 		var aim: Vector2 = _player.facing.normalized()
 		form_cast.emit(Arsenal.STYLE_EMBER, 2)
+		var orb_radius: float = Tuning.EMBER_F2_RADIUS + (Tuning.LAST_LIGHT_EMBER_F2_BONUS_R if _is_last_light() else 0.0)
 		_spawn_projectile(
 			_player.global_position + Vector3(aim.x * 1.1, 1.15, aim.y * 1.1),
 			Vector3(aim.x, 0.0, aim.y) * Tuning.EMBER_F2_SPEED,
 			orb_dmg,
-			Tuning.EMBER_F2_RADIUS,
+			orb_radius,
 			Arsenal.STYLE_EMBER,
 			false,
 		)
@@ -619,12 +628,15 @@ func _apply_hit(
 
 	if light_mult_fn.is_valid():
 		dmg *= float(light_mult_fn.call(_player.global_position, target.global_position))
+	dmg *= _damage_mult()
 
-	_player.stats.gain_spirit(Tuning.SPIRIT_PER_HIT)
+	var sp_mult: float = clampf(spirit_gain_mult, 0.25, 3.0) if is_finite(spirit_gain_mult) else 1.0
+	_player.stats.gain_spirit(Tuning.SPIRIT_PER_HIT * sp_mult)
 	# Charge Realm meter before take_hit so a finishing blow that hits 100% can trigger a Realm Clash.
 	if not is_dot and realm_charge_fn.is_valid():
 		var gain: float = Tuning.REALM_GAIN_SPECIAL if (is_res or triggered_eclipse) else Tuning.REALM_GAIN_HIT
-		realm_charge_fn.call(gain)
+		var rm_mult: float = clampf(realm_gain_mult, 0.25, 3.0) if is_finite(realm_gain_mult) else 1.0
+		realm_charge_fn.call(gain * rm_mult)
 
 	var weight: Dictionary = CombatFeel.hit_weight(is_heavy, is_res, triggered_eclipse, is_dot)
 	var hitstop: float = float(weight["hitstop"])
@@ -849,6 +861,19 @@ func _tick_vfx(delta: float) -> void:
 			if is_instance_valid(n):
 				n.queue_free()
 			_vfx.remove_at(i)
+
+
+func _damage_mult() -> float:
+	if not damage_mult_fn.is_valid():
+		return 1.0
+	var m: float = float(damage_mult_fn.call())
+	return clampf(m, 0.25, 4.0) if is_finite(m) else 1.0
+
+
+func _is_last_light() -> bool:
+	if not last_light_fn.is_valid():
+		return false
+	return bool(last_light_fn.call())
 
 
 func _is_live_target(t: Node3D) -> bool:

@@ -27,6 +27,7 @@ var _cel_mats: Array[ShaderMaterial] = []
 @onready var _visual: Node3D = $Visual
 @onready var _body_mesh: MeshInstance3D = $Visual/Body
 @onready var _label: Label3D = $Label3D
+@onready var _nav_agent: EnemyNavAgent = get_node_or_null("NavAgent") as EnemyNavAgent
 
 
 func _ready() -> void:
@@ -108,14 +109,29 @@ func apply_flare(push: Vector2, blind: float) -> void:
 	_flash(_GOLD_FLASH, 0.25)
 
 
-func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_token: bool = true, time_scale: float = 1.0) -> void:
+func step_ai(
+	delta: float,
+	player: PlayerController,
+	forms: FormRunner,
+	has_token: bool = true,
+	time_scale: float = 1.0,
+	water_scale: float = 1.0,
+	speed_mult: float = 1.0,
+	damage_mult: float = 1.0,
+) -> void:
 	if is_dead() or not is_instance_valid(player):
 		return
 	if _hitstop_left > 0.0:
 		_hitstop_left = maxf(0.0, _hitstop_left - CombatFeel.unscaled_dt(delta))
+		if _nav_agent != null:
+			_nav_agent.stop()
 		return
 
 	var ts: float = clampf(time_scale, 0.05, 4.0) if is_finite(time_scale) else 1.0
+	var ws: float = clampf(water_scale, 0.25, 2.0) if is_finite(water_scale) else 1.0
+	var sm: float = clampf(speed_mult, 0.25, 2.5) if is_finite(speed_mult) else 1.0
+	var dm: float = clampf(damage_mult, 0.25, 3.0) if is_finite(damage_mult) else 1.0
+	var move_scale: float = ws * sm
 	var eff_dt: float = delta * ts
 
 	if _stagger_left > 0.0:
@@ -159,8 +175,9 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_toke
 		_grab_t = 0.0
 		_grab_cd = _GRAB_COOLDOWN
 		if completed:
+			var grab_dmg: float = Tuning.HUSK_GRAB_DMG * dm
 			if forms != null:
-				var res: Dictionary = forms.resolve_incoming_attack(Tuning.HUSK_GRAB_DMG, false, self, player.sim_time)
+				var res: Dictionary = forms.resolve_incoming_attack(grab_dmg, false, self, player.sim_time)
 				if res.get("outcome", &"") == &"parry":
 					_stagger_left = maxf(_stagger_left, float(res.get("stagger", Tuning.MOON_GUARD_STAGGER_TIME)))
 					next_state = EnemyAI.HUSK_STAGGER
@@ -169,7 +186,7 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_toke
 					if taken > 0.0:
 						player.stats.damage(taken)
 			else:
-				player.stats.damage(Tuning.HUSK_GRAB_DMG)
+				player.stats.damage(grab_dmg)
 	elif next_state == EnemyAI.HUSK_GRAB and prev_state != EnemyAI.HUSK_GRAB:
 		_grab_t = 0.0
 
@@ -178,23 +195,33 @@ func step_ai(delta: float, player: PlayerController, forms: FormRunner, has_toke
 		_apply_state_color()
 
 	var move_xz := Vector2.ZERO
+	var used_nav: bool = false
 	if state == EnemyAI.HUSK_CHASE and dist > 0.05:
 		var dir: Vector2 = to_player / dist
 		if has_token or dist > Tuning.HUSK_CIRCLE_MAX:
-			move_xz = dir * Tuning.HUSK_SPEED
+			var chase_speed: float = Tuning.HUSK_SPEED * move_scale
+			if _nav_agent != null and _nav_agent.has_active_nav() and dist > Tuning.HUSK_GRAB_RANGE * 1.2:
+				move_xz = _nav_agent.steer(global_position, player.global_position, dir, chase_speed, eff_dt, ts)
+				used_nav = true
+			else:
+				move_xz = dir * chase_speed
 		else:
 			var strafe_sign: float = 1.0 if (get_instance_id() & 1) == 0 else -1.0
 			var orbit: Vector2 = Vector2(-dir.y, dir.x) * strafe_sign
 			if dist < Tuning.HUSK_CIRCLE_MIN:
 				orbit = (orbit - dir * 0.45).normalized()
-			move_xz = orbit * (Tuning.HUSK_SPEED * Tuning.HUSK_CIRCLE_SPEED_SCALE)
-		_face_dir(dir, eff_dt)
+			move_xz = orbit * (Tuning.HUSK_SPEED * Tuning.HUSK_CIRCLE_SPEED_SCALE * move_scale)
+		var face_vec: Vector2 = move_xz.normalized() if move_xz.length_squared() > 0.04 else dir
+		_face_dir(face_vec, eff_dt)
 	elif state == EnemyAI.HUSK_GRAB and dist > 0.05:
 		var dir: Vector2 = to_player / dist
 		# Cling slightly faster than grabbed walk speed so only dodge, movement Forms, parry, or Flare break the hold.
 		if dist > _GRAB_CLING_DIST:
-			move_xz = dir * _GRAB_CLING_SPEED
+			move_xz = dir * (_GRAB_CLING_SPEED * move_scale)
 		_face_dir(dir, eff_dt)
+
+	if not used_nav and _nav_agent != null:
+		_nav_agent.stop()
 
 	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * eff_dt))
 	if not is_on_floor():
@@ -250,6 +277,8 @@ func _update_label() -> void:
 
 func _die() -> void:
 	state = EnemyAI.HUSK_DEAD
+	if _nav_agent != null:
+		_nav_agent.disable()
 	remove_from_group(&"combat_target")
 	remove_from_group(&"enemy")
 	collision_layer = 0

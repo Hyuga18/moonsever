@@ -16,7 +16,8 @@ func test_seeded_nest_points_deterministic_and_well_placed() -> void:
 	var b: Array[Vector2] = FieldScript.compute_nest_points(42)
 	var c: Array[Vector2] = FieldScript.compute_nest_points(99)
 
-	assert_eq(a.size(), Tuning.NESTS_COUNT)
+	assert_gte(a.size(), Tuning.NESTS_MIN)
+	assert_lte(a.size(), Tuning.NESTS_MAX)
 	assert_eq(a, b)
 	assert_ne(a, c)
 
@@ -33,14 +34,17 @@ func test_field_heightmap_collider_matches_height_at_and_builds_grass() -> void:
 	add_child_autofree(field)
 	var layout: Dictionary = field.build(7)
 
-	assert_eq((layout["nest_points"] as Array).size(), Tuning.NESTS_COUNT)
+	var nest_arr: Array = layout["nest_points"] as Array
+	assert_gte(nest_arr.size(), Tuning.NESTS_MIN)
+	assert_lte(nest_arr.size(), Tuning.NESTS_MAX)
 	var sq: Dictionary = layout["boss_square"] as Dictionary
 	assert_almost_eq(float(sq["radius"]), 15.0, 0.01)
 
 	var grass: MultiMeshInstance3D = field.grass_mesh
 	assert_not_null(grass)
 	assert_not_null(grass.multimesh)
-	assert_eq(grass.multimesh.instance_count, 20000)
+	assert_eq(grass.multimesh.instance_count, FieldScript.GRASS_PER_CHUNK)
+	assert_eq(field.total_grass_count(), FieldScript.GRASS_PER_CHUNK * 16)
 	assert_true(grass.material_override is ShaderMaterial)
 	assert_eq(grass.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
@@ -126,10 +130,16 @@ func test_blink_to_climbs_uphill_terrain_slope() -> void:
 		for gx: int in range(-60, 61, 12):
 			for gz: int in range(-60, 61, 12):
 				var p0 := Vector2(float(gx), float(gz))
-				if p0.length() < 32.0 or p0.distance_to(FieldScript.RUIN_CENTER) < 18.0:
+				if p0.length() < 32.0:
 					continue
 				var p1: Vector2 = p0 + cand_dir * Tuning.MOON_F3_DIST
-				if p1.distance_to(FieldScript.RUIN_CENTER) < 18.0:
+				var blocked: bool = false
+				for isl: Dictionary in field.ruin_islands:
+					var ic: Vector2 = isl["center"] as Vector2
+					if p0.distance_to(ic) < 20.0 or p1.distance_to(ic) < 20.0:
+						blocked = true
+						break
+				if blocked:
 					continue
 				var rise: float = FieldScript.height_at(p1.x, p1.y) - FieldScript.height_at(p0.x, p0.y)
 				if rise > best_rise:

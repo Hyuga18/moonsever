@@ -115,10 +115,12 @@ const MATRON_SUMMON_HUSKS: int = 3
 const MATRON_SUMMON_CD: float = 15.0
 
 # World & Night
-const NESTS_COUNT: int = 3
+const NESTS_MIN: int = 4
+const NESTS_MAX: int = 6
 const NESTS_HUSKS: int = 4
 const NESTS_WAILERS: int = 2
 const NESTS_WAKE_DIST: float = 25.0
+const WATER_SPEED_SCALE: float = 0.75
 const NIGHT_LENGTH: float = 600.0
 const NIGHT_BOSS_WAKE_AT: float = 420.0
 
@@ -178,3 +180,27 @@ const MATRON_EMPTY_HOUSE_HP: float = 200.0
 const MATRON_DOOR_LUNGE_DMG: float = 18.0
 const MATRON_DOOR_LUNGE_COUNT: int = 3
 const MATRON_COPY_DMG: float = 20.0
+
+# Run pressure: Dead Shrines, Lantern Oil, Blight Moon & Dawn Power (MS-23)
+const SHRINES_MIN: int = 2
+const SHRINES_MAX: int = 3
+const SHRINE_SAFE_RADIUS: float = 10.0
+const SHRINE_KINDLE_HEAL: float = 35.0
+const SHRINE_SAFE_HEAL_PER_SEC: float = 10.0
+const SHRINE_OIL_REFILL: float = 45.0
+const SHRINE_MOON_SLOW_PER_SHRINE: float = 0.18
+
+const LANTERN_OIL_MAX: float = 100.0
+const LANTERN_OIL_BURN_PER_SEC: float = 0.16
+const LANTERN_OIL_FLARE_COST: float = 12.0
+const LANTERN_OIL_LOW_THRESHOLD: float = 25.0
+
+const DAWN_LAST_LIGHT_T01: float = 0.70
+const DAWN_MAX_DMG_MULT: float = 1.35
+const LAST_LIGHT_SPIRIT_DISCOUNT: float = 0.80
+const LAST_LIGHT_ARC_MULT: float = 1.20
+const LAST_LIGHT_EMBER_F2_BONUS_R: float = 0.8
+
+# World Interaction & Map Discovery (MS-24)
+const INTERACT_RADIUS: float = 4.0
+const DISCOVERY_RADIUS: float = 44.0

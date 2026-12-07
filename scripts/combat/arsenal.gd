@@ -7,6 +7,8 @@ const STYLE_MOON: StringName = &"moon"
 var active: StringName = STYLE_EMBER
 var carried: Array[StringName] = [STYLE_EMBER, STYLE_MOON]
 var zero_cooldowns: bool = false
+var cost_mult: float = 1.0
+var cooldown_mult: float = 1.0
 
 var _ready_at: Dictionary = {}
 var _last_switch: float = -100.0
@@ -29,31 +31,31 @@ func switch_style(now: float) -> bool:
 
 
 func form_cost(style: StringName, form: int) -> float:
+	var base: float = 0.0
 	if style == STYLE_EMBER:
 		if form == 2:
-			return Tuning.EMBER_F2_COST
+			base = Tuning.EMBER_F2_COST
+		elif form == 3:
+			base = Tuning.EMBER_F3_COST
+	elif style == STYLE_MOON:
 		if form == 3:
-			return Tuning.EMBER_F3_COST
-		return 0.0
-	if style == STYLE_MOON:
-		if form == 3:
-			return Tuning.MOON_F3_COST
-		return 0.0
-	return 0.0
+			base = Tuning.MOON_F3_COST
+	var cm: float = clampf(cost_mult, 0.25, 2.0) if is_finite(cost_mult) else 1.0
+	return base * cm
 
 
 func form_cooldown(style: StringName, form: int) -> float:
+	var base: float = 0.0
 	if style == STYLE_EMBER:
 		if form == 2:
-			return Tuning.EMBER_F2_CD
+			base = Tuning.EMBER_F2_CD
+		elif form == 3:
+			base = Tuning.EMBER_F3_CD
+	elif style == STYLE_MOON:
 		if form == 3:
-			return Tuning.EMBER_F3_CD
-		return 0.0
-	if style == STYLE_MOON:
-		if form == 3:
-			return Tuning.MOON_F3_CD
-		return 0.0
-	return 0.0
+			base = Tuning.MOON_F3_CD
+	var dm: float = clampf(cooldown_mult, 0.25, 2.0) if is_finite(cooldown_mult) else 1.0
+	return base * dm
 
 
 func cooldown_left(form: int, now: float, style: StringName = &"") -> float:
