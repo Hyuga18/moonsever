@@ -13,7 +13,7 @@ var meter: float = 0.0
 var active_style: StringName = &""
 var active_left: float = 0.0
 var center_xz: Vector2 = Vector2.ZERO
-var ember_tick_accum: float = 0.0
+var tick_accum: float = 0.0
 
 var clash_state: StringName = CLASH_IDLE
 var clash_timer: float = 0.0
@@ -28,7 +28,7 @@ func reset() -> void:
 	active_style = &""
 	active_left = 0.0
 	center_xz = Vector2.ZERO
-	ember_tick_accum = 0.0
+	tick_accum = 0.0
 	clash_state = CLASH_IDLE
 	clash_timer = 0.0
 	clash_cursor = 0.0
@@ -64,7 +64,7 @@ func fill() -> void:
 func activate(style: StringName, pos_xz: Vector2) -> bool:
 	if not can_activate():
 		return false
-	if style != Arsenal.STYLE_EMBER and style != Arsenal.STYLE_MOON:
+	if not Arsenal.is_implemented(style):
 		return false
 	if not pos_xz.is_finite():
 		return false
@@ -72,14 +72,14 @@ func activate(style: StringName, pos_xz: Vector2) -> bool:
 	active_style = style
 	active_left = Tuning.REALM_DURATION
 	center_xz = pos_xz
-	ember_tick_accum = 0.0
+	tick_accum = 0.0
 	return true
 
 
 func end_active() -> void:
 	active_style = &""
 	active_left = 0.0
-	ember_tick_accum = 0.0
+	tick_accum = 0.0
 
 
 func tick(dt: float) -> int:
@@ -93,15 +93,28 @@ func tick(dt: float) -> int:
 		return 0
 	var step_dt: float = minf(dt, active_left)
 	active_left = maxf(0.0, active_left - dt)
-	var ember_ticks: int = 0
-	if active_style == Arsenal.STYLE_EMBER and Tuning.REALM_EMBER_TICK > 0.0:
-		ember_tick_accum += step_dt
-		while ember_tick_accum >= Tuning.REALM_EMBER_TICK:
-			ember_tick_accum -= Tuning.REALM_EMBER_TICK
-			ember_ticks += 1
+	var ticks: int = 0
+	var interval: float = _tick_interval(active_style)
+	if interval > 0.0:
+		tick_accum += step_dt
+		while tick_accum >= interval:
+			tick_accum -= interval
+			ticks += 1
 	if active_left <= 0.0:
 		end_active()
-	return ember_ticks
+	return ticks
+
+
+static func _tick_interval(style: StringName) -> float:
+	match style:
+		Arsenal.STYLE_EMBER:
+			return Tuning.REALM_EMBER_TICK
+		Arsenal.STYLE_STORM:
+			return Tuning.REALM_STORM_TICK
+		Arsenal.STYLE_FROST:
+			return Tuning.REALM_FROST_TICK
+		_:
+			return 0.0
 
 
 func is_inside(pos_xz: Vector2) -> bool:

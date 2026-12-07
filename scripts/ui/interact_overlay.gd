@@ -2,12 +2,14 @@ class_name InteractOverlay
 extends CanvasLayer
 
 signal blessing_chosen(blessing_id: StringName)
+signal style_offer_chosen(slot: int, style_id: StringName)
 signal closed()
 
 const _MODE_NONE: int = 0
 const _MODE_SHRINE: int = 1
 const _MODE_SURVIVOR: int = 2
 const _MODE_NOTE: int = 3
+const _MODE_STYLE_OFFER: int = 4
 
 const _BG_DIM := Color(0.025, 0.038, 0.075, 0.80)
 const _PANEL_BG := Color(0.055, 0.078, 0.145, 0.96)
@@ -24,6 +26,7 @@ const _DIVIDER_COL := Color(0.20, 0.27, 0.42, 0.72)
 
 var _mode: int = _MODE_NONE
 var _choices: Array[Dictionary] = []
+var _offered_style: StringName = &""
 var _previous_mouse_mode: Input.MouseMode = Input.MOUSE_MODE_CAPTURED
 var _tween: Tween = null
 
@@ -97,6 +100,57 @@ func open_shrine_choices(shrine_name: String, choices: Array[Dictionary], status
 		_choice_buttons[0].grab_focus()
 
 
+func open_style_offer(style_id: StringName, carried: Array[StringName]) -> void:
+	_mode = _MODE_STYLE_OFFER
+	_offered_style = style_id
+	_choices.clear()
+	var s0: StringName = carried[0] if carried.size() >= 1 else Arsenal.STYLE_EMBER
+	var s1: StringName = carried[1] if carried.size() >= 2 else Arsenal.STYLE_MOON
+	var offered_name: String = Arsenal.display_name(style_id)
+	var s0_note: String = "Lose Mirror Guard — defend with Perfect Dodge." if s0 == Arsenal.STYLE_MOON else "Equip %s in Slot 1." % offered_name
+	var s1_note: String = "Lose Mirror Guard — defend with Perfect Dodge." if s1 == Arsenal.STYLE_MOON else "Equip %s in Slot 2." % offered_name
+	_choices = [
+		{"slot": 0, "title": "Replace %s" % Arsenal.display_name(s0), "summary": s0_note},
+		{"slot": 1, "title": "Replace %s" % Arsenal.display_name(s1), "summary": s1_note},
+		{"slot": -1, "title": "Leave %s" % offered_name, "summary": "Keep %s + %s." % [Arsenal.display_name(s0), Arsenal.display_name(s1)]},
+	]
+	var sc: Color = Arsenal.style_color(style_id)
+	_title_label.text = "%s Style Echo" % offered_name
+	_title_label.add_theme_color_override("font_color", Color(sc.r, sc.g, sc.b, 1.0))
+	_subtitle_label.text = "A learned Style answered the kindled shrine. Choose a slot or leave it."
+	_subtitle_label.add_theme_color_override("font_color", _TEXT_MUTED)
+	_shrine_box.visible = true
+	_lore_box.visible = false
+	for i: int in range(_choice_buttons.size()):
+		var btn: Button = _choice_buttons[i]
+		if i < _choices.size():
+			var c: Dictionary = _choices[i]
+			btn.visible = true
+			btn.text = "[%d]  %s\n%s" % [i + 1, String(c["title"]), String(c["summary"])]
+		else:
+			btn.visible = false
+	_hint_label.text = "Press 1, 2, or 3 (or Esc to leave)"
+	_open_modal()
+	if not _choice_buttons.is_empty() and _choice_buttons[0].visible:
+		_choice_buttons[0].grab_focus()
+
+
+func choose_style_slot(index: int) -> bool:
+	if not visible or _mode != _MODE_STYLE_OFFER:
+		return false
+	if index < 0 or index >= _choices.size():
+		return false
+	var slot: int = int(_choices[index]["slot"])
+	var style_id: StringName = _offered_style
+	close_overlay()
+	style_offer_chosen.emit(slot, style_id)
+	return true
+
+
+func is_style_offer_open() -> bool:
+	return visible and _mode == _MODE_STYLE_OFFER
+
+
 func choose_blessing(index: int) -> bool:
 	if not visible or _mode != _MODE_SHRINE:
 		return false
@@ -106,6 +160,12 @@ func choose_blessing(index: int) -> bool:
 	close_overlay()
 	blessing_chosen.emit(picked_id)
 	return true
+
+
+func _choose_option(index: int) -> bool:
+	if _mode == _MODE_STYLE_OFFER:
+		return choose_style_slot(index)
+	return choose_blessing(index)
 
 
 func open_survivor_rescue(survivor: Dictionary, total_rescued: int, total_survivors: int) -> void:
@@ -156,6 +216,7 @@ func close_overlay() -> void:
 	if _tween != null and _tween.is_running():
 		_tween.kill()
 	_mode = _MODE_NONE
+	_offered_style = &""
 	_choices.clear()
 	visible = false
 	BindingsStore.release_all_actions()
@@ -166,7 +227,7 @@ func close_overlay() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _mode == _MODE_SHRINE:
+	if not visible or _mode == _MODE_SHRINE or _mode == _MODE_STYLE_OFFER:
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
@@ -178,21 +239,23 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if _mode == _MODE_SHRINE:
+	if _mode == _MODE_SHRINE or _mode == _MODE_STYLE_OFFER:
 		if event is InputEventKey:
 			var k: InputEventKey = event as InputEventKey
 			if k.pressed and not k.echo:
 				if k.keycode == KEY_1 or k.physical_keycode == KEY_1 or k.keycode == KEY_KP_1:
 					get_viewport().set_input_as_handled()
-					choose_blessing(0)
+					_choose_option(0)
 				elif k.keycode == KEY_2 or k.physical_keycode == KEY_2 or k.keycode == KEY_KP_2:
 					get_viewport().set_input_as_handled()
-					choose_blessing(1)
+					_choose_option(1)
 				elif k.keycode == KEY_3 or k.physical_keycode == KEY_3 or k.keycode == KEY_KP_3:
 					get_viewport().set_input_as_handled()
-					choose_blessing(2)
+					_choose_option(2)
 				elif k.physical_keycode == KEY_ESCAPE or k.keycode == KEY_ESCAPE:
 					get_viewport().set_input_as_handled()
+					if _mode == _MODE_STYLE_OFFER:
+						choose_style_slot(2)
 		return
 
 	if event.is_action_pressed(InputActions.INTERACT):
@@ -320,7 +383,7 @@ func _build_ui() -> void:
 		btn.add_theme_font_size_override("font_size", 14)
 		_style_button(btn, _PANEL_BORDER, 16, 12)
 		var choice_idx: int = i
-		btn.pressed.connect(func() -> void: choose_blessing(choice_idx))
+		btn.pressed.connect(func() -> void: _choose_option(choice_idx))
 		_shrine_box.add_child(btn)
 		_choice_buttons.append(btn)
 

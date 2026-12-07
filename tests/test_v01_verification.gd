@@ -203,7 +203,7 @@ func test_heaviest_fight_headless_cpu_budget_under_16_7ms() -> void:
 		main._physics_process(1.0 / 60.0)
 	var elapsed_ms: float = float(Time.get_ticks_usec() - start_us) / 1000.0
 	var avg_ms: float = elapsed_ms / float(TICKS)
-	gut.p("MS-19 heaviest-fight CPU physics avg: %.3f ms/tick (%d ticks = %.2f ms, patches=%d)" % [avg_ms, TICKS, elapsed_ms, forms._fire_patches.size()])
-	assert_gt(forms._fire_patches.size(), 2, "dash should populate multiple active fire-trail patches")
+	gut.p("MS-19 heaviest-fight CPU physics avg: %.3f ms/tick (%d ticks = %.2f ms, patches=%d)" % [avg_ms, TICKS, elapsed_ms, forms._trail_patches.size()])
+	assert_gt(forms._trail_patches.size(), 2, "dash should populate multiple active fire-trail patches")
 	assert_lt(avg_ms, 16.7, "Headless CPU physics step must stay under 16.7 ms (60 fps budget)")
 	assert_true(player.global_position.is_finite())

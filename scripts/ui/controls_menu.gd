@@ -7,6 +7,7 @@ signal resonance_window_changed(mult: float)
 signal sandbox_flag_toggled(key: StringName, enabled: bool)
 signal sandbox_all_toggled(enabled: bool)
 signal sandbox_action_requested(action: StringName)
+signal sandbox_styles_changed(slot0: StringName, slot1: StringName)
 signal return_to_hub_requested()
 
 const SANDBOX_ACTION_WAKE_MATRON: StringName = &"wake_matron"
@@ -62,6 +63,8 @@ var _resonance_btn: Button
 var _action_buttons: Dictionary = {}
 var _sandbox_view: SandboxState = SandboxState.new()
 var _sandbox_toggle_buttons: Dictionary = {}
+var _sandbox_carried: Array[StringName] = [Arsenal.STYLE_EMBER, Arsenal.STYLE_MOON]
+var _sandbox_style_buttons: Array[Button] = []
 var _sandbox_all_btn: Button
 var _sandbox_status_label: Label
 var _toggle_on_style: StyleBoxFlat
@@ -122,6 +125,33 @@ func sync_sandbox(flags: Dictionary) -> void:
 	for key: StringName in SandboxState.KEYS:
 		_sandbox_view.set_flag(key, bool(flags.get(key, false)))
 	_refresh_sandbox_ui()
+
+
+func sync_sandbox_styles(carried: Array[StringName]) -> void:
+	if carried.size() >= 2:
+		_sandbox_carried = [carried[0], carried[1]]
+	_refresh_sandbox_ui()
+
+
+func request_sandbox_style_pair(first: StringName, second: StringName) -> void:
+	if not Arsenal.is_implemented(first) or not Arsenal.is_implemented(second) or first == second:
+		return
+	sandbox_styles_changed.emit(first, second)
+
+
+func _cycle_sandbox_style(slot: int) -> void:
+	if slot != 0 and slot != 1:
+		return
+	var other: StringName = _sandbox_carried[1 - slot]
+	var styles: Array[StringName] = Arsenal.IMPLEMENTED_STYLES
+	var idx: int = styles.find(_sandbox_carried[slot])
+	for step: int in range(1, styles.size() + 1):
+		var cand: StringName = styles[(idx + step) % styles.size()]
+		if cand != other:
+			var next_pair: Array[StringName] = [_sandbox_carried[0], _sandbox_carried[1]]
+			next_pair[slot] = cand
+			request_sandbox_style_pair(next_pair[0], next_pair[1])
+			return
 
 
 func set_sandbox_status(msg: String) -> void:
@@ -445,6 +475,9 @@ func _refresh_sandbox_ui() -> void:
 		var any_on: bool = _sandbox_view.is_any_active()
 		_open_sandbox_btn.text = "Sandbox (Active)" if any_on else "Sandbox"
 		_apply_toggle_visual(_open_sandbox_btn, any_on, _TEXT_PRIMARY)
+	for i: int in range(_sandbox_style_buttons.size()):
+		if i < _sandbox_carried.size():
+			_sandbox_style_buttons[i].text = "Slot %d: %s" % [i + 1, Arsenal.display_name(_sandbox_carried[i])]
 
 
 func _make_stylebox(bg: Color, border: Color, border_width: int = 1, radius: int = 8) -> StyleBoxFlat:
@@ -687,31 +720,53 @@ func _build_ui() -> void:
 	sandbox_sub.add_theme_color_override("font_color", _TEXT_MUTED)
 	_sandbox_box.add_child(sandbox_sub)
 
-	var toggles_box := VBoxContainer.new()
-	toggles_box.add_theme_constant_override("separation", 8)
+	var toggles_box := GridContainer.new()
+	toggles_box.columns = 2
+	toggles_box.add_theme_constant_override("h_separation", 16)
+	toggles_box.add_theme_constant_override("v_separation", 8)
 	_sandbox_box.add_child(toggles_box)
 
 	var toggle_pressed_style: StyleBoxFlat = _make_stylebox(_BTN_PRESS, _FOCUS_AMBER, 2, 8)
 	for key: StringName in SandboxState.KEYS:
 		var srow := HBoxContainer.new()
-		srow.add_theme_constant_override("separation", 12)
+		srow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_theme_constant_override("separation", 8)
 		toggles_box.add_child(srow)
 
 		var slbl := Label.new()
 		slbl.text = SandboxState.display_label(key)
 		slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slbl.add_theme_color_override("font_color", _TEXT_PRIMARY)
-		slbl.add_theme_font_size_override("font_size", 15)
+		slbl.add_theme_font_size_override("font_size", 14)
 		srow.add_child(slbl)
 
 		var tbtn := Button.new()
-		tbtn.custom_minimum_size = Vector2(96, 38)
-		tbtn.add_theme_font_size_override("font_size", 15)
+		tbtn.custom_minimum_size = Vector2(76, 36)
+		tbtn.add_theme_font_size_override("font_size", 14)
 		tbtn.add_theme_stylebox_override("pressed", toggle_pressed_style)
 		tbtn.add_theme_stylebox_override("focus", _focus_ring_style)
 		tbtn.pressed.connect(request_sandbox_toggle.bind(key))
 		srow.add_child(tbtn)
 		_sandbox_toggle_buttons[key] = tbtn
+
+	var styles_lbl := Label.new()
+	styles_lbl.text = "Carried Styles (click to cycle)"
+	styles_lbl.add_theme_font_size_override("font_size", 13)
+	styles_lbl.add_theme_color_override("font_color", _TEXT_MUTED)
+	_sandbox_box.add_child(styles_lbl)
+
+	var styles_row := HBoxContainer.new()
+	styles_row.add_theme_constant_override("separation", 10)
+	_sandbox_box.add_child(styles_row)
+	_sandbox_style_buttons.clear()
+	for slot_idx: int in range(2):
+		var sbtn := Button.new()
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.custom_minimum_size = Vector2(0, 38)
+		_style_button(sbtn)
+		sbtn.pressed.connect(_cycle_sandbox_style.bind(slot_idx))
+		styles_row.add_child(sbtn)
+		_sandbox_style_buttons.append(sbtn)
 
 	var actions_lbl := Label.new()
 	actions_lbl.text = "Quick Actions"

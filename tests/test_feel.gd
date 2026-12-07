@@ -233,7 +233,7 @@ func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> v
 	var target_husk: HuskEnemy = husks[0]
 	target_husk.stats.hp = 200.0
 	target_husk.stats.max_hp = 200.0
-	assert_true(forms._apply_hit(target_husk, 10.0, Arsenal.STYLE_EMBER, false, false, 12.0, false, false))
+	assert_true(forms._apply_hit(target_husk, 10.0, Arsenal.STYLE_EMBER, 12.0))
 	assert_true(player.is_in_hitstop())
 	assert_true(target_husk.is_in_hitstop())
 	assert_gt(target_husk._knockback.length(), 0.5)
@@ -246,7 +246,7 @@ func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> v
 	player._hitstop_left = 0.0
 	target_husk._hitstop_left = 0.0
 	var blast_behind: Vector3 = target_husk.global_position + Vector3(2.0, 0.0, 0.0)
-	assert_true(forms._apply_hit(target_husk, 25.0, Arsenal.STYLE_EMBER, false, false, 12.05, false, true, false, blast_behind))
+	assert_true(forms._apply_hit(target_husk, 25.0, Arsenal.STYLE_EMBER, 12.05, {"heavy": true, "attacker_hitstop": false, "kb_origin": blast_behind}))
 	assert_false(player.is_in_hitstop())
 	assert_true(target_husk.is_in_hitstop())
 	assert_lt(target_husk._knockback.x, -1.0, "blast behind enemy must knock toward -X")
@@ -276,7 +276,7 @@ func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> v
 	player._dodge_start = -100.0
 
 	# Eclipse hit raises shake higher and plays eclipse SFX.
-	assert_true(forms._apply_hit(target_husk, 9.0, Arsenal.STYLE_MOON, false, false, 12.1, false, false))
+	assert_true(forms._apply_hit(target_husk, 9.0, Arsenal.STYLE_MOON, 12.1))
 	assert_gt(cam.current_shake(), light_shake)
 	assert_eq(sfx.last_played_cue, &"eclipse")
 
@@ -284,7 +284,7 @@ func test_scene_feel_hitstop_shake_knockback_resonance_cue_tokens_and_sfx() -> v
 	player._hitstop_left = 0.0
 	target_husk._hitstop_left = 0.0
 	cam.reset_camera()
-	assert_true(forms._apply_hit(target_husk, 2.0, Arsenal.STYLE_EMBER, false, false, 12.2, true, false))
+	assert_true(forms._apply_hit(target_husk, 2.0, Arsenal.STYLE_EMBER, 12.2, {"dot": true}))
 	assert_false(player.is_in_hitstop())
 	assert_false(target_husk.is_in_hitstop())
 	assert_almost_eq(cam.current_shake(), 0.0, 0.0001)

@@ -37,6 +37,7 @@ BUDGETS = {
     "matron_mask_smiling.glb": 450,
     "matron_mask_child.glb": 450,
     "matron_rib.glb": 250,
+    "matron_rib_left.glb": 250,
     "matron_hearth.glb": 450,
     "matron_lantern.glb": 420,
     "prop_chabudai_table.glb": 700,
@@ -892,24 +893,37 @@ def build_matron_mask_child(out_dir: str):
 # ---------------------------------------------------------------------------
 # 6–8. Swinging Rib, Irori Hearth, Cutout Torn Chochin Lanterns
 # ---------------------------------------------------------------------------
-def build_matron_rib(out_dir: str):
-    """Curved dark-timber rafter rib (pivot at outer hinge origin, sweeps toward -X / +Y)."""
+def _build_matron_rib_side(out_dir: str, filename: str, mirror_x: bool = False):
+    """Curved dark-timber rafter rib (pivot at outer hinge origin, sweeps inward / +Y).
+
+    Positive-scale mirrored variant (`mirror_x=True`) avoids negative scale determinant
+    under Godot 4 inverted-hull outline shaders (`cull_front`).
+    """
     bas.clear_scene()
     m_timber = bas.make_mat("Rib_Timber", "#2B2016", 0.90)
     m_wood = bas.make_mat("Rib_Wood", "#4A3A28", 0.86)
     m_rope = bas.make_mat("Rib_Rope", "#9A8A6A", 0.92)
     m_nail = bas.make_mat("Rib_Nail", "#5D6475", 0.42, metallic=0.68)
+    sx = -1.0 if mirror_x else 1.0
 
     make_tube_chain(
         "CurvedRib",
-        [((0.0, 0.0, 0.0), 0.145), ((-0.14, 0.46, 0.03), 0.135), ((-0.44, 0.84, 0.02), 0.120),
-         ((-0.88, 1.02, -0.01), 0.095), ((-1.26, 1.06, -0.02), 0.032)],
+        [((0.0, 0.0, 0.0), 0.145), ((sx * -0.14, 0.46, 0.03), 0.135), ((sx * -0.44, 0.84, 0.02), 0.120),
+         ((sx * -0.88, 1.02, -0.01), 0.095), ((sx * -1.26, 1.06, -0.02), 0.032)],
         sides=5, mat=m_timber, flat_scale=(0.85, 1.15),
     )
-    bas.make_box("SplinterEdge", (0.30, 0.06, 0.055), (-0.94, 1.03, 0.02), (0.0, 4.0, 6.0), mat=m_wood, taper_top=(0.55, 0.65))
-    bas.make_cyl("JointRope", 0.172, 0.172, 0.19, 6, (-0.06, 0.18, 0.01), (93.6, 0.0, 16.9), mat=m_rope)
-    bas.make_cyl("NailStud", 0.020, 0.018, 0.14, 5, (-0.58, 0.96, 0.04), (60.0, 0.0, -32.0), mat=m_nail)
-    return export_glb_to(out_dir, "matron_rib.glb")
+    bas.make_box("SplinterEdge", (0.30, 0.06, 0.055), (sx * -0.94, 1.03, 0.02), (0.0, sx * 4.0, sx * 6.0), mat=m_wood, taper_top=(0.55, 0.65))
+    bas.make_cyl("JointRope", 0.172, 0.172, 0.19, 6, (sx * -0.06, 0.18, 0.01), (93.6, 0.0, sx * 16.9), mat=m_rope)
+    bas.make_cyl("NailStud", 0.020, 0.018, 0.14, 5, (sx * -0.58, 0.96, 0.04), (60.0, 0.0, sx * -32.0), mat=m_nail)
+    return export_glb_to(out_dir, filename)
+
+
+def build_matron_rib(out_dir: str):
+    return _build_matron_rib_side(out_dir, "matron_rib.glb", mirror_x=False)
+
+
+def build_matron_rib_left(out_dir: str):
+    return _build_matron_rib_side(out_dir, "matron_rib_left.glb", mirror_x=True)
 
 
 def build_matron_hearth(out_dir: str):
@@ -1185,6 +1199,7 @@ BUILDERS = {
     "matron_mask_smiling": build_matron_mask_smiling,
     "matron_mask_child": build_matron_mask_child,
     "matron_rib": build_matron_rib,
+    "matron_rib_left": build_matron_rib_left,
     "matron_hearth": build_matron_hearth,
     "matron_lantern": build_matron_lantern,
     "prop_chabudai_table": build_prop_chabudai_table,

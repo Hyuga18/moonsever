@@ -45,13 +45,17 @@ var _rig: Node3D
 var _core_body: StaticBody3D
 var _sleep_label: Label3D
 var _ribs: Array[Node3D] = []
+var _using_rib_models: bool = false
 var _mask_parts: Array[MatronPart] = []
 var _mask_mats: Array[StandardMaterial3D] = []
+var _mask_cel_mats: Array[Array] = []
 var _mask_flash: Array[float] = []
 var _hearth_part: MatronPart
 var _hearth_mat: StandardMaterial3D
+var _hearth_cel_mats: Array[ShaderMaterial] = []
 var _hearth_flash: float = 0.0
 var _lantern_mats: Array[StandardMaterial3D] = []
+var _door_lunge_mats: Array[ShaderMaterial] = []
 var _telegraph_mesh: MeshInstance3D
 var _telegraph_mat: StandardMaterial3D
 var _pull_ring: MeshInstance3D
@@ -105,6 +109,7 @@ func reset_boss(seed_value: int) -> void:
 		_hearth_mat.albedo_color = _EMBER_GLOW
 		_hearth_mat.emission = _EMBER_GLOW
 		_hearth_mat.emission_energy_multiplier = 2.0
+	CelMaterials.clear_flash(_hearth_cel_mats)
 	for i: int in range(_mask_flash.size()):
 		_mask_flash[i] = 0.0
 	if is_in_group(&"boss_root"):
@@ -203,6 +208,7 @@ func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) 
 			_mask_mats[part_index].albedo_color = flash_col
 			_mask_mats[part_index].emission = flash_col
 			_mask_mats[part_index].emission_energy_multiplier = 2.0
+			_set_mask_cel_flash(part_index, flash_col, 0.85, 2.2)
 			if brain.masks[part_index] <= 0.0:
 				_set_mask_active(part_index, false)
 	elif part_kind == &"hearth":
@@ -212,6 +218,7 @@ func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) 
 				_hearth_flash = 0.18
 				_hearth_mat.emission = flash_col
 				_hearth_mat.emission_energy_multiplier = 3.2
+				CelMaterials.set_flash(_hearth_cel_mats, flash_col, 0.85, 2.8)
 				if elem == Arsenal.STYLE_EMBER and not bool(event.get("dot", false)) and brain.light_lantern():
 					_sync_lantern_mats()
 		elif brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
@@ -220,6 +227,7 @@ func handle_part_hit(part_kind: StringName, part_index: int, event: Dictionary) 
 				_hearth_flash = 0.18
 				_hearth_mat.emission = flash_col
 				_hearth_mat.emission_energy_multiplier = 3.4
+				CelMaterials.set_flash(_hearth_cel_mats, flash_col, 0.85, 3.0)
 
 	if hit_applied and hs > 0.0:
 		apply_hitstop(hs)
@@ -464,6 +472,7 @@ func _on_phase_transition(next_phase: StringName) -> void:
 			_hearth_mat.albedo_color = _EMPTY_HOUSE_CORE
 			_hearth_mat.emission = _EMPTY_HOUSE_CORE
 			_hearth_mat.emission_energy_multiplier = 2.4
+		CelMaterials.set_flash(_hearth_cel_mats, _EMPTY_HOUSE_CORE, 0.35, 1.8)
 		_sync_visuals(false)
 		empty_house_entered.emit()
 		return
@@ -521,10 +530,12 @@ func _set_hearth_active(active: bool) -> void:
 
 
 func _apply_rib_open() -> void:
+	# Start GLB curved ribs slightly parted so opposing tips meet cleanly without overlapping.
+	var angle: float = lerpf(0.36, 1.15, _rib_open) if _using_rib_models else _rib_open * 1.15
 	for i: int in range(_ribs.size()):
 		var side: float = -1.0 if i < 3 else 1.0
 		var rib: Node3D = _ribs[i]
-		rib.rotation.y = side * _rib_open * 1.15
+		rib.rotation.y = side * angle
 
 
 func _sync_lantern_mats() -> void:
@@ -550,6 +561,17 @@ func _reset_mask_color(index: int) -> void:
 	else:
 		mat.emission = Color(0.82, 0.28, 0.30, 1.0)
 	mat.emission_energy_multiplier = 0.45
+	_set_mask_cel_flash(index, Color.BLACK, 0.0, 0.0)
+
+
+func _set_mask_cel_flash(index: int, col: Color, amount: float, energy: float) -> void:
+	if index < 0 or index >= _mask_cel_mats.size():
+		return
+	var mats: Array[ShaderMaterial] = _mask_cel_mats[index] as Array[ShaderMaterial]
+	if amount <= 0.0:
+		CelMaterials.clear_flash(mats)
+	else:
+		CelMaterials.set_flash(mats, col, amount, energy)
 
 
 func _tick_flashes(delta: float) -> void:
@@ -564,6 +586,10 @@ func _tick_flashes(delta: float) -> void:
 			var base_col: Color = _EMPTY_HOUSE_CORE if brain.phase == MatronBrain.PHASE_EMPTY_HOUSE else _EMBER_GLOW
 			_hearth_mat.emission = base_col
 			_hearth_mat.emission_energy_multiplier = 2.4 if brain.phase == MatronBrain.PHASE_EMPTY_HOUSE else 2.0
+			if brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
+				CelMaterials.set_flash(_hearth_cel_mats, _EMPTY_HOUSE_CORE, 0.35, 1.8)
+			else:
+				CelMaterials.clear_flash(_hearth_cel_mats)
 
 
 func _update_telegraph(frac: float, col: Color) -> void:
@@ -669,21 +695,31 @@ func _spawn_door_lunge(door_angle: float) -> void:
 	var target_xz := Vector2(_player.global_position.x, _player.global_position.z)
 	var delta_xz: Vector2 = target_xz - start_xz
 	var dir_xz: Vector2 = delta_xz.normalized() if delta_xz.length_squared() > 0.01 else (-Vector2(cos(door_angle), sin(door_angle)))
-	var box := BoxMesh.new()
-	box.size = Vector3(0.95, 1.15, 0.36)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.90, 0.87, 0.78, 0.95)
-	mat.emission_enabled = true
-	mat.emission = _CYAN_TELEGRAPH
-	mat.emission_energy_multiplier = 2.0
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var inst := MeshInstance3D.new()
-	inst.mesh = box
-	inst.material_override = mat
 	var parent_node: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
-	parent_node.add_child(inst)
+	var inst: Node3D = CelMaterials.load_model(CelMaterials.MODEL_MATRON_MASK_WEEPING)
+	var is_model: bool = inst != null
+	if is_model:
+		inst.name = "DoorLungeMask"
+		inst.scale = Vector3.ONE * 1.3
+		parent_node.add_child(inst)
+		_apply_door_lunge_mats(inst)
+	else:
+		var box := BoxMesh.new()
+		box.size = Vector3(0.95, 1.15, 0.36)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.90, 0.87, 0.78, 0.95)
+		mat.emission_enabled = true
+		mat.emission = _CYAN_TELEGRAPH
+		mat.emission_energy_multiplier = 2.0
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var fallback := MeshInstance3D.new()
+		fallback.mesh = box
+		fallback.material_override = mat
+		inst = fallback
+		parent_node.add_child(inst)
 	inst.global_position = Vector3(start_xz.x, global_position.y + 1.25, start_xz.y)
-	inst.rotation.y = atan2(dir_xz.x, dir_xz.y)
+	# Exported mask model faces -Z; fallback BoxMesh aligns +Z with travel direction.
+	inst.rotation.y = atan2(-dir_xz.x, -dir_xz.y) if is_model else atan2(dir_xz.x, dir_xz.y)
 	_door_lunges.append({
 		"node": inst,
 		"pos": start_xz,
@@ -691,6 +727,20 @@ func _spawn_door_lunge(door_angle: float) -> void:
 		"remaining": 1.65,
 		"hit": false,
 	})
+
+
+func _apply_door_lunge_mats(root: Node3D) -> void:
+	if _door_lunge_mats.is_empty():
+		_door_lunge_mats = CelMaterials.apply_to_tree(root, 0.020, true, false)
+		CelMaterials.set_flash(_door_lunge_mats, _CYAN_TELEGRAPH, 0.48, 2.0)
+		return
+	var mi: MeshInstance3D = root.find_child("*", true, false) as MeshInstance3D
+	if mi != null and mi.mesh != null and mi.mesh.get_surface_count() == _door_lunge_mats.size():
+		for s: int in range(_door_lunge_mats.size()):
+			mi.set_surface_override_material(s, _door_lunge_mats[s])
+		return
+	var fresh: Array[ShaderMaterial] = CelMaterials.apply_to_tree(root, 0.020, true, false)
+	CelMaterials.set_flash(fresh, _CYAN_TELEGRAPH, 0.48, 2.0)
 
 
 func _tick_door_lunges(dt: float) -> void:
@@ -765,52 +815,71 @@ func _build_rig() -> void:
 		rm.roughness = 0.85
 		roof_mat = rm
 
-	# Spine pillar & collapsed-house roof-tile shoulders
-	var spine := MeshInstance3D.new()
-	var spine_box := BoxMesh.new()
-	spine_box.size = Vector3(2.2, 5.8, 1.2)
-	spine.mesh = spine_box
-	spine.position = Vector3(0.0, 2.9, -0.75)
-	spine.material_override = timber_mat
-	_rig.add_child(spine)
+	# Spine pillar & collapsed-house roof-tile shoulders (hidden when matron_body.glb loads)
+	var body_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_MATRON_BODY)
+	if body_model != null:
+		body_model.name = "MatronBodyModel"
+		# Exported .glb uses unified -Z forward; _rig faces +Z forward.
+		body_model.rotation.y = PI
+		_rig.add_child(body_model)
+		CelMaterials.apply_to_tree(body_model, 0.024, true, true)
+	else:
+		var spine := MeshInstance3D.new()
+		var spine_box := BoxMesh.new()
+		spine_box.size = Vector3(2.2, 5.8, 1.2)
+		spine.mesh = spine_box
+		spine.position = Vector3(0.0, 2.9, -0.75)
+		spine.material_override = timber_mat
+		_rig.add_child(spine)
 
-	for s: float in [-1.0, 1.0]:
-		var roof := MeshInstance3D.new()
-		var roof_box := BoxMesh.new()
-		roof_box.size = Vector3(3.1, 0.5, 2.6)
-		roof.mesh = roof_box
-		roof.position = Vector3(s * 1.9, 5.6, -0.2)
-		roof.rotation.z = -s * 0.38
-		roof.material_override = roof_mat
-		_rig.add_child(roof)
+		for s: float in [-1.0, 1.0]:
+			var roof := MeshInstance3D.new()
+			var roof_box := BoxMesh.new()
+			roof_box.size = Vector3(3.1, 0.5, 2.6)
+			roof.mesh = roof_box
+			roof.position = Vector3(s * 1.9, 5.6, -0.2)
+			roof.rotation.z = -s * 0.38
+			roof.material_override = roof_mat
+			_rig.add_child(roof)
 
-		var arm := MeshInstance3D.new()
-		var arm_box := BoxMesh.new()
-		arm_box.size = Vector3(0.5, 4.4, 0.5)
-		arm.mesh = arm_box
-		arm.position = Vector3(s * 3.1, 3.3, 0.35)
-		arm.rotation.z = s * 0.18
-		arm.rotation.x = 0.25
-		arm.material_override = timber_mat
-		_rig.add_child(arm)
+			var arm := MeshInstance3D.new()
+			var arm_box := BoxMesh.new()
+			arm_box.size = Vector3(0.5, 4.4, 0.5)
+			arm.mesh = arm_box
+			arm.position = Vector3(s * 3.1, 3.3, 0.35)
+			arm.rotation.z = s * 0.18
+			arm.rotation.x = 0.25
+			arm.material_override = timber_mat
+			_rig.add_child(arm)
 
-	# 6 swinging rafter ribs enclosing the hearth
+	# 6 swinging rafter ribs enclosing the hearth (positive-scale mirrored left/right GLBs)
 	for i: int in range(6):
 		var side: float = -1.0 if i < 3 else 1.0
 		var row: int = i % 3
 		var pivot := Node3D.new()
-		pivot.position = Vector3(side * 1.35, 1.55 + float(row) * 1.05, 0.25)
-		var rib_mesh := MeshInstance3D.new()
-		var rib_box := BoxMesh.new()
-		rib_box.size = Vector3(1.3, 0.24, 0.28)
-		rib_mesh.mesh = rib_box
-		rib_mesh.position = Vector3(-side * 0.62, 0.0, 0.95)
-		rib_mesh.material_override = timber_mat
-		pivot.add_child(rib_mesh)
+		pivot.name = "RibPivot%d" % i
+		var rib_path: String = CelMaterials.MODEL_MATRON_RIB if side < 0.0 else CelMaterials.MODEL_MATRON_RIB_LEFT
+		var rib_model: Node3D = CelMaterials.load_model(rib_path)
+		if rib_model != null:
+			_using_rib_models = true
+			pivot.position = Vector3(side * 0.92, 2.22 + float(row) * 0.72, -0.44)
+			rib_model.name = "RibModel"
+			rib_model.rotation.y = PI
+			pivot.add_child(rib_model)
+			CelMaterials.apply_to_tree(rib_model, 0.020, true, true)
+		else:
+			pivot.position = Vector3(side * 1.35, 1.55 + float(row) * 1.05, 0.25)
+			var rib_mesh := MeshInstance3D.new()
+			var rib_box := BoxMesh.new()
+			rib_box.size = Vector3(1.3, 0.24, 0.28)
+			rib_mesh.mesh = rib_box
+			rib_mesh.position = Vector3(-side * 0.62, 0.0, 0.95)
+			rib_mesh.material_override = timber_mat
+			pivot.add_child(rib_mesh)
 		_rig.add_child(pivot)
 		_ribs.append(pivot)
 
-	# Exposed hearth Area3D + glowing orange sphere
+	# Exposed hearth Area3D + irori hearth .glb (fallback sphere hidden when loaded)
 	_hearth_part = MatronPart.new()
 	_hearth_part.name = "Hearth"
 	_hearth_part.owner_boss = self
@@ -833,6 +902,14 @@ func _build_rig() -> void:
 	h_mesh.mesh = h_sphere
 	h_mesh.material_override = _hearth_mat
 	_hearth_part.add_child(h_mesh)
+	var hearth_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_MATRON_HEARTH)
+	if hearth_model != null:
+		h_mesh.visible = false
+		hearth_model.name = "HearthModel"
+		hearth_model.position = Vector3(0.0, 0.42, -0.75)
+		hearth_model.rotation.y = PI
+		_hearth_part.add_child(hearth_model)
+		_hearth_cel_mats = CelMaterials.apply_to_tree(hearth_model, 0.020, true, false)
 	_rig.add_child(_hearth_part)
 
 	# 6 breakable mask Area3Ds arranged around the front/sides within melee reach
@@ -866,27 +943,55 @@ func _build_rig() -> void:
 		mi.material_override = m_mat
 		part.add_child(mi)
 
+		var m_kind: StringName = MatronBrain.mask_type(i)
+		var m_path: String = CelMaterials.MODEL_MATRON_MASK_CHILD
+		if m_kind == MatronBrain.ATK_CRY:
+			m_path = CelMaterials.MODEL_MATRON_MASK_WEEPING
+		elif m_kind == MatronBrain.ATK_PULL:
+			m_path = CelMaterials.MODEL_MATRON_MASK_SMILING
+		var m_model: Node3D = CelMaterials.load_model(m_path)
+		var m_cel: Array[ShaderMaterial] = []
+		if m_model != null:
+			mi.visible = false
+			m_model.name = "MaskModel"
+			m_model.rotation.y = PI
+			part.add_child(m_model)
+			m_cel = CelMaterials.apply_to_tree(m_model, 0.018, true, false)
+
 		_rig.add_child(part)
 		_mask_parts.append(part)
 		_mask_mats.append(m_mat)
+		_mask_cel_mats.append(m_cel)
 		_mask_flash.append(0.0)
 
-	# 3 dead shrine lanterns perched along the Matron's crown/shoulders (lit by Ember hearth hits)
+	# 3 dead torn chochin lanterns matching MATRON_LANTERN_MOUNTS rotated into +Z rig space
 	var lantern_offsets: Array[Vector3] = [
-		Vector3(-1.4, 6.25, 0.2),
-		Vector3(0.0, 6.6, 0.4),
-		Vector3(1.4, 6.25, 0.2),
+		Vector3(-2.14, 5.84, -0.34),
+		Vector3(2.00, 5.72, -0.38),
+		Vector3(-2.94, 2.94, 0.44),
 	]
-	for off: Vector3 in lantern_offsets:
-		var l_mesh := MeshInstance3D.new()
-		var l_box := BoxMesh.new()
-		l_box.size = Vector3(0.45, 0.65, 0.45)
+	for li: int in range(lantern_offsets.size()):
+		var off: Vector3 = lantern_offsets[li]
 		var l_mat := StandardMaterial3D.new()
 		l_mat.roughness = 0.6
-		l_mesh.mesh = l_box
-		l_mesh.material_override = l_mat
-		l_mesh.position = off
-		_rig.add_child(l_mesh)
+		var l_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_MATRON_LANTERN)
+		if l_model != null:
+			l_model.name = "LanternModel%d" % li
+			l_model.position = off
+			l_model.rotation.y = PI
+			_rig.add_child(l_model)
+			CelMaterials.apply_to_tree(l_model, 0.016, true, true)
+			var core: MeshInstance3D = l_model.find_child("EmberCore", true, false) as MeshInstance3D
+			if core != null and core.mesh != null and core.mesh.get_surface_count() > 0:
+				core.set_surface_override_material(0, l_mat)
+		else:
+			var l_mesh := MeshInstance3D.new()
+			var l_box := BoxMesh.new()
+			l_box.size = Vector3(0.45, 0.65, 0.45)
+			l_mesh.mesh = l_box
+			l_mesh.material_override = l_mat
+			l_mesh.position = off
+			_rig.add_child(l_mesh)
 		_lantern_mats.append(l_mat)
 
 	# Cast / swipe telegraph orb
@@ -1040,8 +1145,9 @@ func _build_empty_house_rig() -> void:
 			peek.position = Vector3((m_row % 2) * 0.08 - 0.04, 1.05 + float(m_row) * 0.95, -0.02)
 			peek.material_override = mat_mask
 			door_root.add_child(peek)
+		CelMaterials.replace_with_model(door_root, CelMaterials.MODEL_SHOJI_WALL, "ShojiWallModel", [], 0.014, true, true)
 
-	# Low dining table + overturned cushions pushed cleanly to (-9.5, 0, -6.5) leaving center open
+	# Low dining table + zabuton cushions pushed cleanly to (-9.5, 0, -6.5) leaving center open
 	var table_root := Node3D.new()
 	table_root.name = "SideDiningTable"
 	table_root.position = Vector3(-9.5, 0.0, -6.5)
@@ -1073,3 +1179,23 @@ func _build_empty_house_rig() -> void:
 		cushion.rotation = Vector3(0.12, 0.3, -0.08)
 		cushion.material_override = mat_plaster
 		table_root.add_child(cushion)
+	CelMaterials.replace_with_model(table_root, CelMaterials.MODEL_CHABUDAI_TABLE, "ChabudaiModel", [], 0.014, true, true)
+
+	# Perimeter atmospheric Empty House props (keeps center combat floor unobstructed)
+	for hl_i: int in range(2):
+		var hl_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_TORN_LANTERN)
+		if hl_model != null:
+			hl_model.name = "HangingLantern%d" % hl_i
+			hl_model.position = Vector3(-7.6, 4.7, 6.2) if hl_i == 0 else Vector3(8.4, 4.6, -5.8)
+			hl_model.rotation = Vector3(0.08, float(hl_i) * 1.4, -0.11 if hl_i == 0 else 0.09)
+			_empty_house_rig.add_child(hl_model)
+			CelMaterials.apply_to_tree(hl_model, 0.014, true, true)
+	for fr_i: int in range(2):
+		var fr_model: Node3D = CelMaterials.load_model(CelMaterials.MODEL_BLACKENED_FRAME)
+		if fr_model != null:
+			fr_model.name = "BlackenedFrame%d" % fr_i
+			fr_model.position = Vector3(-13.8, 2.55, -7.2) if fr_i == 0 else Vector3(13.8, 2.75, 7.2)
+			fr_model.rotation = Vector3(0.0, -2.05 if fr_i == 0 else 1.08, 0.14 if fr_i == 0 else -0.18)
+			fr_model.scale = Vector3.ONE * 1.4
+			_empty_house_rig.add_child(fr_model)
+			CelMaterials.apply_to_tree(fr_model, 0.012, true, true)

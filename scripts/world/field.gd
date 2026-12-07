@@ -1,6 +1,8 @@
 class_name YugureField
 extends Node3D
 
+const _EnvRulesScript := preload("res://scripts/world/environment_rules.gd")
+
 const FIELD_SIZE: float = YugureLayout.FIELD_SIZE
 const FIELD_HALF: float = YugureLayout.FIELD_HALF
 const GRID_RES: int = 161
@@ -48,10 +50,23 @@ var boss_square: Dictionary = {"center": BOSS_SQUARE_CENTER, "radius": BOSS_SQUA
 var player_spawn: Vector2 = DEFAULT_PLAYER_SPAWN
 var breakables: Breakables
 var interactables: WorldInteractables
+var env_rules: _EnvRulesScript = _EnvRulesScript.new()
 var grass_mesh: MultiMeshInstance3D
 var nav_region: NavigationRegion3D
 
 var _generated_root: Node3D
+var _env_visual_root: Node3D
+var _env_dynamic_root: Node3D
+var _burn_mm_inst: MultiMeshInstance3D
+var _char_mm_inst: MultiMeshInstance3D
+var _burn_box_mesh: BoxMesh
+var _char_box_mesh: BoxMesh
+var _ice_unit_mesh: CylinderMesh
+var _last_burned_count: int = 0
+var _burn_mat: StandardMaterial3D
+var _char_mat: StandardMaterial3D
+var _ice_mat: StandardMaterial3D
+var _shock_mat: StandardMaterial3D
 var _chunks: Array[Node3D] = []
 var _chunk_grass: Array[MultiMeshInstance3D] = []
 var _active_chunk_flags: PackedByteArray = PackedByteArray()
@@ -97,6 +112,12 @@ func build(seed_value: int, shrine_penalty: int = 0) -> Dictionary:
 
 	_chunks.clear()
 	_chunk_grass.clear()
+	env_rules.reset()
+	_env_visual_root = null
+	_env_dynamic_root = null
+	_burn_mm_inst = null
+	_char_mm_inst = null
+	_last_burned_count = 0
 	_active_chunk_flags.resize(CHUNK_GRID * CHUNK_GRID)
 	_active_chunk_flags.fill(1)
 	_active_chunk_count = CHUNK_GRID * CHUNK_GRID
@@ -107,6 +128,14 @@ func build(seed_value: int, shrine_penalty: int = 0) -> Dictionary:
 	_generated_root = Node3D.new()
 	_generated_root.name = "Generated"
 	add_child(_generated_root)
+
+	_env_visual_root = Node3D.new()
+	_env_visual_root.name = "EnvEffects"
+	_generated_root.add_child(_env_visual_root)
+
+	_env_dynamic_root = Node3D.new()
+	_env_dynamic_root.name = "EnvDynamic"
+	_env_visual_root.add_child(_env_dynamic_root)
 
 	breakables = get_node_or_null("Breakables") as Breakables
 	if breakables == null:
@@ -159,7 +188,149 @@ func build(seed_value: int, shrine_penalty: int = 0) -> Dictionary:
 
 
 func water_speed_scale_at(pos_xz: Vector2) -> float:
-	return YugureLayout.water_speed_scale(pos_xz, water_zones)
+	return env_rules.water_speed_scale(pos_xz, water_zones)
+
+
+func apply_element_impact(element: StringName, pos_3d: Vector3, radius: float) -> bool:
+	return env_rules.apply_element_impact(element, Vector2(pos_3d.x, pos_3d.z), radius, water_zones)
+
+
+func tick_environment(delta: float) -> void:
+	env_rules.tick(delta, water_zones)
+	if env_rules.visual_dirty:
+		env_rules.visual_dirty = false
+		_rebuild_env_visuals()
+
+
+func _ensure_env_visual_nodes() -> void:
+	if _burn_mat == null:
+		_burn_mat = _make_env_mat(Color(0.96, 0.42, 0.14, 0.78), 2.1)
+	if _char_mat == null:
+		_char_mat = _make_env_mat(Color(0.10, 0.09, 0.11, 0.82), 0.15)
+	if _ice_mat == null:
+		_ice_mat = _make_env_mat(Color(0.58, 0.90, 0.98, 0.80), 1.0)
+	if _shock_mat == null:
+		_shock_mat = _make_env_mat(Color(0.76, 0.70, 1.0, 0.55), 2.2)
+	if _burn_box_mesh == null:
+		_burn_box_mesh = BoxMesh.new()
+		_burn_box_mesh.size = Vector3(Tuning.GRASS_CELL * 0.92, 0.28, Tuning.GRASS_CELL * 0.92)
+	if _char_box_mesh == null:
+		_char_box_mesh = BoxMesh.new()
+		_char_box_mesh.size = Vector3(Tuning.GRASS_CELL * 0.95, 0.06, Tuning.GRASS_CELL * 0.95)
+	if _ice_unit_mesh == null:
+		_ice_unit_mesh = CylinderMesh.new()
+		_ice_unit_mesh.top_radius = 1.0
+		_ice_unit_mesh.bottom_radius = 1.0
+		_ice_unit_mesh.height = 0.08
+		_ice_unit_mesh.radial_segments = 20
+	if not is_instance_valid(_burn_mm_inst):
+		var burn_mm := MultiMesh.new()
+		burn_mm.transform_format = MultiMesh.TRANSFORM_3D
+		burn_mm.mesh = _burn_box_mesh
+		_burn_mm_inst = MultiMeshInstance3D.new()
+		_burn_mm_inst.multimesh = burn_mm
+		_burn_mm_inst.material_override = _burn_mat
+		_burn_mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_burn_mm_inst.visible = false
+		_env_visual_root.add_child(_burn_mm_inst)
+	if not is_instance_valid(_char_mm_inst):
+		var char_mm := MultiMesh.new()
+		char_mm.transform_format = MultiMesh.TRANSFORM_3D
+		char_mm.mesh = _char_box_mesh
+		_char_mm_inst = MultiMeshInstance3D.new()
+		_char_mm_inst.multimesh = char_mm
+		_char_mm_inst.material_override = _char_mat
+		_char_mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_char_mm_inst.visible = false
+		_env_visual_root.add_child(_char_mm_inst)
+
+
+func _rebuild_env_visuals() -> void:
+	if not is_instance_valid(_env_visual_root) or not is_instance_valid(_env_dynamic_root):
+		return
+	_ensure_env_visual_nodes()
+
+	# 1. Burning grass MultiMesh (reused node & mesh, <= 64 cells).
+	var burn_n: int = env_rules.burning_cells.size()
+	_burn_mm_inst.visible = burn_n > 0
+	if burn_n > 0:
+		var burn_mm: MultiMesh = _burn_mm_inst.multimesh
+		burn_mm.instance_count = burn_n
+		var idx: int = 0
+		for key: Variant in env_rules.burning_cells.keys():
+			var c: Vector2 = _EnvRulesScript.cell_center(key as Vector2i)
+			burn_mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY, Vector3(c.x, height_at(c.x, c.y) + 0.14, c.y)))
+			idx += 1
+
+	# 2. Burned bare grass MultiMesh (only rebuilt when burned_cells count changes).
+	var burned_n: int = env_rules.burned_cells.size()
+	if burned_n != _last_burned_count:
+		_last_burned_count = burned_n
+		_char_mm_inst.visible = burned_n > 0
+		if burned_n > 0:
+			var char_mm: MultiMesh = _char_mm_inst.multimesh
+			char_mm.instance_count = burned_n
+			var c_idx: int = 0
+			for key: Variant in env_rules.burned_cells.keys():
+				var c: Vector2 = _EnvRulesScript.cell_center(key as Vector2i)
+				char_mm.set_instance_transform(c_idx, Transform3D(Basis.IDENTITY, Vector3(c.x, height_at(c.x, c.y) + 0.03, c.y)))
+				c_idx += 1
+
+	# 3. Dynamic ice discs and electrified water rings (remove_child before queue_free avoids 1-frame double draw).
+	for child: Node in _env_dynamic_root.get_children():
+		_env_dynamic_root.remove_child(child)
+		child.queue_free()
+
+	for patch: Dictionary in env_rules.ice_patches:
+		var c: Vector2 = patch["center"] as Vector2
+		var r: float = float(patch["radius"])
+		var imi := MeshInstance3D.new()
+		imi.mesh = _ice_unit_mesh
+		imi.scale = Vector3(r, 1.0, r)
+		imi.material_override = _ice_mat
+		imi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		imi.position = Vector3(c.x, _water_surface_y_at(c) + 0.06, c.y)
+		_env_dynamic_root.add_child(imi)
+
+	for zone: Dictionary in env_rules.shock_zones:
+		var c: Vector2 = zone["center"] as Vector2
+		var r: float = float(zone["radius"])
+		var torus := TorusMesh.new()
+		torus.inner_radius = maxf(0.4, r - 0.25)
+		torus.outer_radius = r
+		torus.rings = 24
+		torus.ring_segments = 6
+		var smi := MeshInstance3D.new()
+		smi.mesh = torus
+		smi.material_override = _shock_mat
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.position = Vector3(c.x, _water_surface_y_at(c) + 0.14, c.y)
+		_env_dynamic_root.add_child(smi)
+
+
+func _water_surface_y_at(pos_xz: Vector2) -> float:
+	for zone: Dictionary in water_zones:
+		var c: Vector2 = zone["center"] as Vector2
+		if zone.has("radius"):
+			var r: float = float(zone["radius"]) + Tuning.REALM_RADIUS
+			if pos_xz.distance_squared_to(c) <= r * r:
+				return float(zone.get("surface_y", height_at(pos_xz.x, pos_xz.y)))
+		elif zone.has("half_size"):
+			var hs: Vector2 = zone["half_size"] as Vector2
+			if absf(pos_xz.x - c.x) <= hs.x + Tuning.REALM_RADIUS and absf(pos_xz.y - c.y) <= hs.y + Tuning.REALM_RADIUS:
+				return float(zone.get("surface_y", height_at(pos_xz.x, pos_xz.y)))
+	return height_at(pos_xz.x, pos_xz.y)
+
+
+static func _make_env_mat(col: Color, emission_energy: float) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = Color(col.r, col.g, col.b, 1.0)
+	mat.emission_energy_multiplier = emission_energy
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return mat
 
 
 func chunk_count() -> int:

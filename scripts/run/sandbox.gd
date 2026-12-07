@@ -9,6 +9,7 @@ const KEY_ZERO_COOLDOWNS: StringName = &"zero_cooldowns"
 const KEY_UNLIMITED_FLARE: StringName = &"unlimited_flare"
 const KEY_GOD_MODE: StringName = &"god_mode"
 const KEY_FREEZE_CLOCK: StringName = &"freeze_clock"
+const KEY_ALL_STYLES: StringName = &"all_styles"
 
 const KEYS: Array[StringName] = [
 	KEY_UNLIMITED_SPIRIT,
@@ -16,6 +17,7 @@ const KEYS: Array[StringName] = [
 	KEY_UNLIMITED_FLARE,
 	KEY_GOD_MODE,
 	KEY_FREEZE_CLOCK,
+	KEY_ALL_STYLES,
 ]
 
 var unlimited_spirit: bool = false
@@ -23,6 +25,7 @@ var zero_cooldowns: bool = false
 var unlimited_flare: bool = false
 var god_mode: bool = false
 var freeze_clock: bool = false
+var all_styles: bool = false
 
 
 static func display_label(key: StringName) -> String:
@@ -37,16 +40,18 @@ static func display_label(key: StringName) -> String:
 			return "God Mode (No HP Loss)"
 		KEY_FREEZE_CLOCK:
 			return "Freeze Night Clock"
+		KEY_ALL_STYLES:
+			return "All Styles (Skip Monk Gating)"
 		_:
 			return String(key)
 
 
 func is_any_active() -> bool:
-	return unlimited_spirit or zero_cooldowns or unlimited_flare or god_mode or freeze_clock
+	return unlimited_spirit or zero_cooldowns or unlimited_flare or god_mode or freeze_clock or all_styles
 
 
 func are_all_active() -> bool:
-	return unlimited_spirit and zero_cooldowns and unlimited_flare and god_mode and freeze_clock
+	return unlimited_spirit and zero_cooldowns and unlimited_flare and god_mode and freeze_clock and all_styles
 
 
 func set_all(enabled: bool) -> void:
@@ -55,6 +60,7 @@ func set_all(enabled: bool) -> void:
 	unlimited_flare = enabled
 	god_mode = enabled
 	freeze_clock = enabled
+	all_styles = enabled
 
 
 func set_flag(key: StringName, enabled: bool) -> bool:
@@ -69,6 +75,8 @@ func set_flag(key: StringName, enabled: bool) -> bool:
 			god_mode = enabled
 		KEY_FREEZE_CLOCK:
 			freeze_clock = enabled
+		KEY_ALL_STYLES:
+			all_styles = enabled
 		_:
 			return false
 	return true
@@ -86,6 +94,8 @@ func get_flag(key: StringName) -> bool:
 			return god_mode
 		KEY_FREEZE_CLOCK:
 			return freeze_clock
+		KEY_ALL_STYLES:
+			return all_styles
 		_:
 			return false
 
@@ -97,6 +107,7 @@ func to_dict() -> Dictionary:
 		KEY_UNLIMITED_FLARE: unlimited_flare,
 		KEY_GOD_MODE: god_mode,
 		KEY_FREEZE_CLOCK: freeze_clock,
+		KEY_ALL_STYLES: all_styles,
 	}
 
 

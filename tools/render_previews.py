@@ -296,14 +296,20 @@ def render_composite_matron(in_dir: str, out_path: str, tile_res: int, samples: 
     all_objs.extend(h_add)
 
     # Import reusable parts once, then share mesh datablocks across instances
-    rib_tpl = _import_glb(os.path.join(in_dir, "matron_rib.glb"), "Rib_0")
+    rib_r_tpl = _import_glb(os.path.join(in_dir, "matron_rib.glb"), "Rib_0")
+    rib_l_path = os.path.join(in_dir, "matron_rib_left.glb")
+    rib_l_tpl = _import_glb(rib_l_path, "Rib_3") if os.path.exists(rib_l_path) else None
     for i in range(6):
         side = 1.0 if i < 3 else -1.0
         row = i % 3
-        r_root, r_add = rib_tpl if i == 0 else _instance_template(rib_tpl[0], rib_tpl[1], f"Rib_{i}")
-        r_root.location = (side * 0.92, -0.44, 2.22 + row * 0.72)
-        if side < 0.0:
+        if side > 0.0:
+            r_root, r_add = rib_r_tpl if i == 0 else _instance_template(rib_r_tpl[0], rib_r_tpl[1], f"Rib_{i}")
+        elif rib_l_tpl is not None:
+            r_root, r_add = rib_l_tpl if i == 3 else _instance_template(rib_l_tpl[0], rib_l_tpl[1], f"Rib_{i}")
+        else:
+            r_root, r_add = _instance_template(rib_r_tpl[0], rib_r_tpl[1], f"Rib_{i}")
             r_root.scale = (-1.0, 1.0, 1.0)
+        r_root.location = (side * 0.92, -0.44, 2.22 + row * 0.72)
         r_root.rotation_euler = (0.0, 0.0, math.radians(-side * 26.0))
         all_objs.extend(r_add)
 

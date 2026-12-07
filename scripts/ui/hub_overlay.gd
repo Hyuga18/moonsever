@@ -215,8 +215,10 @@ func _populate(station_id: StringName, progress: ProgressStore) -> void:
 			for st: Dictionary in ProgressStore.UNLOCKABLE_STYLES:
 				var sid: StringName = st["id"] as StringName
 				var learned: bool = progress.has_style(sid)
-				var s_txt: String = "%s — %s" % [String(st["title"]), "Learned" if learned else ("%d Embers" % ProgressStore.STYLE_UNLOCK_COST)]
-				var btn: Button = _make_action_button("%s\n%s" % [s_txt, String(st["summary"])], not learned and progress.embers >= ProgressStore.STYLE_UNLOCK_COST)
+				var teachable: bool = ProgressStore.is_style_teachable(sid)
+				var status_txt: String = "Learned" if learned else (("%d Embers" % ProgressStore.STYLE_UNLOCK_COST) if teachable else "Not yet taught")
+				var s_txt: String = "%s — %s" % [String(st["title"]), status_txt]
+				var btn: Button = _make_action_button("%s\n%s" % [s_txt, String(st["summary"])], teachable and not learned and progress.embers >= ProgressStore.STYLE_UNLOCK_COST)
 				btn.pressed.connect(func() -> void: action_requested.emit(ACTION_UNLOCK_STYLE, sid))
 				_rows_box.add_child(btn)
 		&"scholar":

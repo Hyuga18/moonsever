@@ -162,8 +162,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if (_controls_menu != null and _controls_menu.is_open()) or (_hub_overlay != null and _hub_overlay.is_open()):
 		return
 	if event.is_action_pressed(InputActions.INTERACT):
-		if try_interact():
-			get_viewport().set_input_as_handled()
+		var viewport: Viewport = get_viewport()
+		if try_interact() and viewport != null and is_instance_valid(viewport):
+			viewport.set_input_as_handled()
 
 
 func try_interact() -> bool:

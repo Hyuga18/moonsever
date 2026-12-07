@@ -25,6 +25,9 @@ var _wailers: Array[WailerEnemy] = []
 var _blights: Array[BlightActor] = []
 var _projectiles: Array[WailerProjectile] = []
 var _husk_tokens: Array[int] = []
+var _status_pips: Dictionary = {}
+var _pip_mesh: BoxMesh
+var _pip_mats: Dictionary = {}
 
 
 func _exit_tree() -> void:
@@ -35,6 +38,7 @@ func _exit_tree() -> void:
 	_blights.clear()
 	_projectiles.clear()
 	_husk_tokens.clear()
+	_status_pips.clear()
 
 
 func setup(player: PlayerController, forms: FormRunner, lantern: LanternController) -> void:
@@ -54,6 +58,21 @@ func clear_all() -> void:
 	_blights.clear()
 	_projectiles.clear()
 	_husk_tokens.clear()
+	_status_pips.clear()
+
+
+func get_live_enemies() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for h: HuskEnemy in _husks:
+		if is_instance_valid(h) and not h.is_queued_for_deletion() and not h.is_dead():
+			out.append(h)
+	for w: WailerEnemy in _wailers:
+		if is_instance_valid(w) and not w.is_queued_for_deletion() and not w.is_dead():
+			out.append(w)
+	for b: BlightActor in _blights:
+		if is_instance_valid(b) and not b.is_queued_for_deletion() and not b.is_dead():
+			out.append(b)
+	return out
 
 
 func spawn_nests(points: Array[Vector2]) -> void:
@@ -341,7 +360,7 @@ func _physics_process(delta: float) -> void:
 			"id": h.get_instance_id(),
 			"dist": h_dist,
 			"grabbing": grabbing,
-			"eligible": h.is_token_eligible() and (grabbing or h_dist <= Tuning.HUSK_TOKEN_MAX_DIST),
+			"eligible": h.is_token_eligible() and not _is_frozen(h) and (grabbing or h_dist <= Tuning.HUSK_TOKEN_MAX_DIST),
 		})
 	_husk_tokens = EnemyAI.assign_husk_tokens(token_candidates, _husk_tokens)
 
@@ -352,12 +371,17 @@ func _physics_process(delta: float) -> void:
 	for h: HuskEnemy in _husks:
 		if not is_instance_valid(h) or h.is_dead():
 			continue
+		if _is_frozen(h):
+			h.velocity = Vector3.ZERO
+			if h._nav_agent != null:
+				h._nav_agent.stop()
+			continue
 		if not h.awake and not h.is_in_hitstop():
 			var sleep_d: float = player_xz.distance_to(Vector2(h.global_position.x, h.global_position.z))
 			if sleep_d >= Tuning.NESTS_WAKE_DIST:
 				continue
 		var has_token: bool = _husk_tokens.has(h.get_instance_id())
-		h.step_ai(delta, _player, _forms, has_token, _time_scale_at(h.global_position), _water_scale_at(h.global_position), spd_mult, dmg_mult)
+		h.step_ai(delta, _player, _forms, has_token, _time_scale_for(h), _water_scale_at(h.global_position), spd_mult, dmg_mult)
 		if is_instance_valid(h) and not h.is_dead() and h.state == EnemyAI.HUSK_GRAB:
 			any_grabbing = true
 	_player.grabbed = any_grabbing
@@ -366,6 +390,11 @@ func _physics_process(delta: float) -> void:
 		var w: WailerEnemy = _wailers[i]
 		if not is_instance_valid(w) or w.is_queued_for_deletion() or w.is_dead():
 			_wailers.remove_at(i)
+			continue
+		if _is_frozen(w):
+			w.velocity = Vector3.ZERO
+			if w._nav_agent != null:
+				w._nav_agent.stop()
 			continue
 		var in_light: bool = (
 			_lantern.is_point_in_light(w.global_position)
@@ -376,20 +405,95 @@ func _physics_process(delta: float) -> void:
 			var sleep_w: float = player_xz.distance_to(Vector2(w.global_position.x, w.global_position.z))
 			if sleep_w >= Tuning.NESTS_WAKE_DIST:
 				continue
-		w.step_ai(delta, _player, in_light, self, _time_scale_at(w.global_position), _water_scale_at(w.global_position), spd_mult, dmg_mult)
+		w.step_ai(delta, _player, in_light, self, _time_scale_for(w), _water_scale_at(w.global_position), spd_mult, dmg_mult)
 
 	for i: int in range(_blights.size() - 1, -1, -1):
 		var b: BlightActor = _blights[i]
 		if not is_instance_valid(b) or b.is_queued_for_deletion() or b.is_dead():
 			_blights.remove_at(i)
 			continue
+		if _is_frozen(b):
+			b.velocity = Vector3.ZERO
+			if b._nav_agent != null:
+				b._nav_agent.stop()
+			b._tick_vfx(delta)
+			continue
 		if not b.awake and not b.is_in_hitstop():
 			var sleep_b: float = player_xz.distance_to(Vector2(b.global_position.x, b.global_position.z))
 			if sleep_b >= Tuning.NESTS_WAKE_DIST:
 				continue
-		b.step_ai(delta, _player, _forms, _time_scale_at(b.global_position), _water_scale_at(b.global_position), spd_mult, dmg_mult)
+		b.step_ai(delta, _player, _forms, _time_scale_for(b), _water_scale_at(b.global_position), spd_mult, dmg_mult)
 
+	_sync_status_pips()
 	tick_projectiles(delta)
+
+
+func _is_frozen(enemy: Node3D) -> bool:
+	return _forms != null and _forms.is_target_frozen(enemy)
+
+
+func _time_scale_for(enemy: Node3D) -> float:
+	var base_ts: float = _time_scale_at(enemy.global_position)
+	if _forms == null:
+		return base_ts
+	return clampf(base_ts * _forms.target_time_scale(enemy), 0.05, 4.0)
+
+
+func _sync_status_pips() -> void:
+	if (_forms == null or _forms.marks.is_empty()) and _status_pips.is_empty():
+		return
+	var live_ids: Dictionary = {}
+	if _forms != null:
+		for enemy: Node3D in get_live_enemies():
+			var st: StringName = _forms.status_of_target(enemy)
+			if st != Arsenal.STYLE_FROST and st != Reactions.STATUS_FROZEN and st != Arsenal.STYLE_STORM:
+				continue
+			var eid: int = enemy.get_instance_id()
+			live_ids[eid] = true
+			var pip: MeshInstance3D = _status_pips.get(eid, null) as MeshInstance3D
+			if not is_instance_valid(pip):
+				pip = _make_status_pip()
+				add_child(pip)
+				_status_pips[eid] = pip
+			pip.global_position = enemy.global_position + Vector3(0.0, 2.35, 0.0)
+			pip.scale = Vector3.ONE * (1.45 if st == Reactions.STATUS_FROZEN else 1.0)
+			pip.material_override = _status_pip_material(st)
+	var stale: Array = []
+	for key: Variant in _status_pips.keys():
+		if not live_ids.has(key):
+			stale.append(key)
+	for key: Variant in stale:
+		var old_pip: Node = _status_pips[key] as Node
+		if is_instance_valid(old_pip):
+			old_pip.queue_free()
+		_status_pips.erase(key)
+
+
+func _make_status_pip() -> MeshInstance3D:
+	if _pip_mesh == null:
+		_pip_mesh = BoxMesh.new()
+		_pip_mesh.size = Vector3(0.24, 0.24, 0.24)
+	var inst := MeshInstance3D.new()
+	inst.mesh = _pip_mesh
+	inst.rotation = Vector3(PI * 0.25, PI * 0.25, 0.0)
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return inst
+
+
+func _status_pip_material(st: StringName) -> StandardMaterial3D:
+	if _pip_mats.has(st):
+		return _pip_mats[st] as StandardMaterial3D
+	var col: Color = Arsenal.style_color(Arsenal.STYLE_STORM) if st == Arsenal.STYLE_STORM else Arsenal.style_color(Arsenal.STYLE_FROST)
+	if st == Reactions.STATUS_FROZEN:
+		col = Color(0.76, 0.96, 1.0, 0.96)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = Color(col.r, col.g, col.b, 1.0)
+	mat.emission_energy_multiplier = 2.6 if st == Reactions.STATUS_FROZEN else 2.0
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pip_mats[st] = mat
+	return mat
 
 
 func tick_projectiles(delta: float) -> void:
