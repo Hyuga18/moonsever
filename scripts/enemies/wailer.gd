@@ -1,0 +1,221 @@
+class_name WailerEnemy
+extends CharacterBody3D
+
+const _IDLE_COLOR := Color(0.09, 0.10, 0.19, 1.0)
+const _EMBER_FLASH := Color(0.96, 0.45, 0.16, 1.0)
+const _MOON_FLASH := Color(0.58, 0.78, 1.0, 1.0)
+const _GOLD_FLASH := Color(1.0, 0.88, 0.45, 1.0)
+# Pale cyan telegraph per MS-36 so casts stay legible against the red Blight moon.
+const _TELEGRAPH_COLOR := Color(0.55, 0.96, 1.0, 0.85)
+const _MOVE_SPEED: float = 3.6
+
+var stats: CombatStats = CombatStats.new(Tuning.WAILER_HP, Tuning.WAILER_HP, 0.0)
+var state: StringName = EnemyAI.WAILER_IDLE
+var awake: bool = false
+
+var _cast_t: float = 0.0
+var _cd_left: float = 0.0
+var _blind_left: float = 0.0
+var _flash_left: float = 0.0
+var _knockback: Vector2 = Vector2.ZERO
+var _body_mat: StandardMaterial3D
+
+@onready var _visual: Node3D = $Visual
+@onready var _body_mesh: MeshInstance3D = $Visual/Body
+@onready var _telegraph: MeshInstance3D = $TelegraphMesh
+@onready var _label: Label3D = $Label3D
+
+
+func _ready() -> void:
+	collision_layer = Tuning.LAYER_ENEMY
+	collision_mask = Tuning.LAYER_WORLD | Tuning.LAYER_PLAYER | Tuning.LAYER_ENEMY
+	add_to_group(&"combat_target")
+	add_to_group(&"enemy")
+	if _body_mesh != null:
+		_body_mat = StandardMaterial3D.new()
+		_body_mat.albedo_color = _IDLE_COLOR
+		_body_mat.roughness = 0.85
+		_body_mesh.material_override = _body_mat
+	if _telegraph != null:
+		var t_mat := StandardMaterial3D.new()
+		t_mat.albedo_color = _TELEGRAPH_COLOR
+		t_mat.emission_enabled = true
+		t_mat.emission = Color(_TELEGRAPH_COLOR.r, _TELEGRAPH_COLOR.g, _TELEGRAPH_COLOR.b, 1.0)
+		t_mat.emission_energy_multiplier = 2.6
+		t_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		t_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_telegraph.material_override = t_mat
+		_telegraph.visible = false
+	if _visual != null:
+		_visual.visible = false
+	if _label != null:
+		_label.visible = false
+	_update_label()
+
+
+func wake() -> void:
+	if not is_dead():
+		awake = true
+		if state == EnemyAI.WAILER_IDLE:
+			state = EnemyAI.WAILER_REPOSITION
+
+
+func is_revealed() -> bool:
+	return _visual != null and _visual.visible
+
+
+func is_dead() -> bool:
+	return state == EnemyAI.WAILER_DEAD or stats.hp <= 0.0
+
+
+func take_hit(event: Dictionary) -> void:
+	if is_dead():
+		return
+	wake()
+	var dmg: float = float(event.get("dmg", 0.0))
+	var killed: bool = stats.damage(dmg)
+
+	var is_res: bool = bool(event.get("resonance", false))
+	var is_ecl: bool = bool(event.get("eclipse", false))
+	var elem: StringName = event.get("element", Arsenal.STYLE_EMBER) as StringName
+	var col: Color = _GOLD_FLASH if (is_res or is_ecl) else (_EMBER_FLASH if elem == Arsenal.STYLE_EMBER else _MOON_FLASH)
+	_flash(col, 0.22)
+	_update_label()
+
+	if killed:
+		_die()
+
+
+func apply_flare(push: Vector2, blind: float) -> void:
+	if is_dead():
+		return
+	wake()
+	_knockback = push
+	_blind_left = maxf(_blind_left, blind)
+	_cast_t = 0.0
+	if _telegraph != null:
+		_telegraph.visible = false
+	_flash(_GOLD_FLASH, 0.25)
+
+
+func step_ai(
+	delta: float,
+	player: PlayerController,
+	in_light: bool,
+	spawner: EnemySpawner,
+) -> void:
+	if is_dead() or not is_instance_valid(player):
+		return
+
+	if _blind_left > 0.0:
+		_blind_left = maxf(0.0, _blind_left - delta)
+	if _cd_left > 0.0:
+		_cd_left = maxf(0.0, _cd_left - delta)
+	if _flash_left > 0.0:
+		_flash_left = maxf(0.0, _flash_left - delta)
+		if _flash_left <= 0.0 and _body_mat != null:
+			_body_mat.albedo_color = _IDLE_COLOR
+			_body_mat.emission_enabled = false
+
+	# Keep root node visible so reflected shots and waves hit in the dark; toggle only the visual mesh.
+	var show_mesh: bool = in_light or _flash_left > 0.0
+	if _visual != null:
+		_visual.visible = show_mesh
+	if _label != null:
+		_label.visible = show_mesh
+
+	var to_player := Vector2(
+		player.global_position.x - global_position.x,
+		player.global_position.z - global_position.z,
+	)
+	var dist: float = to_player.length()
+
+	var prev_state: StringName = state
+	if prev_state == EnemyAI.WAILER_CAST:
+		_cast_t += delta
+
+	var next_state: StringName = EnemyAI.wailer_next(prev_state, {
+		"hp": stats.hp,
+		"blinded": _blind_left > 0.0,
+		"dist": dist,
+		"in_light": in_light,
+		"awake": awake,
+		"cast_t": _cast_t,
+		"cd_ready": _cd_left <= 0.0,
+	})
+	if next_state != EnemyAI.WAILER_IDLE:
+		awake = true
+
+	if prev_state == EnemyAI.WAILER_CAST and next_state == EnemyAI.WAILER_IDLE and _cast_t >= Tuning.WAILER_CAST_TIME:
+		_cast_t = 0.0
+		_cd_left = Tuning.WAILER_CD
+		if spawner != null:
+			# Spawn inside the Wailer's capsule and aim in 3D so shots follow slopes and never skip past thin walls.
+			var shot_origin: Vector3 = global_position + Vector3(0.0, 1.3, 0.0)
+			var target_pos: Vector3 = player.global_position + Vector3(0.0, 1.0, 0.0)
+			spawner.spawn_wailer_projectile(self, shot_origin, target_pos - shot_origin)
+	elif next_state != EnemyAI.WAILER_CAST or prev_state != EnemyAI.WAILER_CAST:
+		_cast_t = 0.0
+
+	state = next_state
+	if _telegraph != null:
+		_telegraph.visible = (state == EnemyAI.WAILER_CAST)
+		if _telegraph.visible:
+			var frac: float = clampf(_cast_t / Tuning.WAILER_CAST_TIME, 0.0, 1.0)
+			_telegraph.scale = Vector3.ONE * lerpf(0.18, 0.78, frac)
+
+	var move_xz := Vector2.ZERO
+	if dist > 0.05:
+		var dir: Vector2 = to_player / dist
+		if state == EnemyAI.WAILER_REPOSITION:
+			if in_light or dist < Tuning.WAILER_KEEP_MIN:
+				move_xz = -dir * _MOVE_SPEED
+			elif dist > Tuning.WAILER_KEEP_MAX:
+				move_xz = dir * _MOVE_SPEED
+		if state == EnemyAI.WAILER_REPOSITION or state == EnemyAI.WAILER_CAST:
+			_face_dir(dir, delta)
+
+	_knockback = _knockback.lerp(Vector2.ZERO, 1.0 - exp(-6.0 * delta))
+	velocity.x = move_xz.x + _knockback.x
+	velocity.z = move_xz.y + _knockback.y
+	if not is_on_floor():
+		velocity.y -= Tuning.PLAYER_GRAVITY * delta
+	else:
+		velocity.y = 0.0
+	move_and_slide()
+
+
+func _face_dir(dir: Vector2, delta: float) -> void:
+	if _visual == null:
+		return
+	var target_yaw: float = atan2(-dir.x, -dir.y)
+	_visual.rotation.y = lerp_angle(_visual.rotation.y, target_yaw, 1.0 - exp(-10.0 * delta))
+
+
+func _flash(col: Color, duration: float) -> void:
+	_flash_left = duration
+	if _body_mat != null:
+		_body_mat.albedo_color = col
+		_body_mat.emission_enabled = true
+		_body_mat.emission = col
+		_body_mat.emission_energy_multiplier = 1.8
+	if _visual != null:
+		_visual.visible = true
+	if _label != null:
+		_label.visible = true
+
+
+func _update_label() -> void:
+	if _label != null:
+		_label.text = "Wailer %d" % [int(ceilf(stats.hp))]
+
+
+func _die() -> void:
+	state = EnemyAI.WAILER_DEAD
+	if _telegraph != null:
+		_telegraph.visible = false
+	remove_from_group(&"combat_target")
+	remove_from_group(&"enemy")
+	collision_layer = 0
+	collision_mask = 0
+	queue_free()

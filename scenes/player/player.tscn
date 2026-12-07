@@ -1,8 +1,9 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player.gd" id="1_player"]
 [ext_resource type="Script" path="res://scripts/player/camera_rig.gd" id="2_cam"]
 [ext_resource type="Script" path="res://scripts/combat/forms.gd" id="3_forms"]
+[ext_resource type="Script" path="res://scripts/lantern/lantern.gd" id="4_lantern"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.4
@@ -103,3 +104,13 @@ fov = 60.0
 
 [node name="FormRunner" type="Node3D" parent="."]
 script = ExtResource("3_forms")
+
+[node name="Lantern" type="Node3D" parent="."]
+script = ExtResource("4_lantern")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="Lantern"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+light_color = Color(1, 0.72, 0.36, 1)
+light_energy = 2.6
+omni_range = 8.0
+omni_attenuation = 1.2

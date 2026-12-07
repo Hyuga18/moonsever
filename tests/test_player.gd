@@ -68,10 +68,10 @@ func test_mirror_guard_parry_reflect_block_and_guard_break() -> void:
 	assert_eq(shot_parry["outcome"], &"parry_reflect")
 	assert_eq(shot_parry["damage_taken"], 0.0)
 
-	# Step the reflected projectile into the shooter and verify full 1.5x damage lands
+	# Step the reflected projectile into the shooter (4 m = inside 8 m lantern light: 10 * 1.5 * 1.25 = 18.75)
 	for step: int in range(30):
 		forms._tick_projectiles(1.0 / 60.0, 1.15 + float(step) / 60.0)
-	assert_almost_eq(dummy.total_damage, 15.0, 0.01)
+	assert_almost_eq(dummy.total_damage, 18.75, 0.01)
 	assert_true(bool(dummy.last_hit.get("reflected", false)))
 
 	# Past 0.2s blocks for 50% damage reduction costing 5 Spirit
@@ -157,21 +157,21 @@ func test_resonance_refunds_once_per_swing_and_moonlight_hit2_avoids_double_hit(
 	assert_true(forms.arsenal.switch_style(0.0))
 	player.stats.spirit = 20.0
 
-	# Hit 1 (melee only): hits close dummy for 9 dmg, +4 Spirit
+	# Hit 1 (melee only): hits close dummy inside 8 m lantern (9 * 1.25 = 11.25 dmg), +4 Spirit
 	Input.action_press(ActionsScript.FORM1)
 	forms._handle_form1(1.0)
 	Input.action_release(ActionsScript.FORM1)
-	assert_almost_eq(dummy_close.total_damage, 9.0, 0.01)
+	assert_almost_eq(dummy_close.total_damage, 11.25, 0.01)
 	assert_almost_eq(dummy_far.total_damage, 0.0, 0.01)
 	assert_almost_eq(player.stats.spirit, 24.0, 0.01)
 
-	# Hit 2 with Resonance: melee hits close dummy (18), wave hits far dummy (16), +8 per-hit + 10 refund ONCE
+	# Hit 2 with Resonance: melee hits close dummy (18 * 1.25 = 22.5 -> 33.75), wave hits far dummy (16 * 1.25 = 20.0), +8 per-hit + 10 refund ONCE
 	player.has_free_resonance = true
 	Input.action_press(ActionsScript.FORM1)
 	forms._handle_form1(1.25)
 	Input.action_release(ActionsScript.FORM1)
-	assert_almost_eq(dummy_close.total_damage, 27.0, 0.01)
-	assert_almost_eq(dummy_far.total_damage, 16.0, 0.01)
+	assert_almost_eq(dummy_close.total_damage, 33.75, 0.01)
+	assert_almost_eq(dummy_far.total_damage, 20.0, 0.01)
 	assert_almost_eq(player.stats.spirit, 42.0, 0.01)
 
 

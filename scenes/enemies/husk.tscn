@@ -1,0 +1,57 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/enemies/husk.gd" id="1_husk"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_husk"]
+radius = 0.42
+height = 1.75
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_body"]
+radius = 0.38
+height = 1.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_mask"]
+albedo_color = Color(0.86, 0.84, 0.80, 1)
+roughness = 0.55
+
+[sub_resource type="BoxMesh" id="BoxMesh_mask"]
+material = SubResource("Mat_mask")
+size = Vector3(0.36, 0.42, 0.14)
+
+[sub_resource type="BoxMesh" id="BoxMesh_arm"]
+size = Vector3(0.16, 0.72, 0.16)
+
+[node name="Husk" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 7
+floor_max_angle = 0.785398
+script = ExtResource("1_husk")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.875, 0)
+shape = SubResource("CapsuleShape3D_husk")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+mesh = SubResource("CapsuleMesh_body")
+
+[node name="Mask" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.38, -0.34)
+mesh = SubResource("BoxMesh_mask")
+
+[node name="ArmL" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 0.65, -0.76, 0, 0.76, 0.65, -0.44, 1.02, -0.25)
+mesh = SubResource("BoxMesh_arm")
+
+[node name="ArmR" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 0.65, -0.76, 0, 0.76, 0.65, 0.44, 1.02, -0.25)
+mesh = SubResource("BoxMesh_arm")
+
+[node name="Label3D" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.05, 0)
+billboard = 1
+modulate = Color(0.92, 0.88, 0.84, 1)
+text = "Husk 40"
+font_size = 34

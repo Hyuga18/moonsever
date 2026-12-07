@@ -122,14 +122,15 @@ func resolve_incoming_attack(
 	if res == &"parry":
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 1.1, 0.0), Vector3(1.8, 1.8, 0.2), _GOLD_COLOR, 0.18, _player.facing)
 		if is_projectile:
-			var aim_dir: Vector2 = _player.facing
+			var spawn_pos: Vector3 = _player.global_position + Vector3(0.0, 1.1, 0.0)
+			var aim_3d := Vector3(_player.facing.x, 0.0, _player.facing.y)
 			if is_instance_valid(shooter):
-				var to_s := Vector2(shooter.global_position.x - _player.global_position.x, shooter.global_position.z - _player.global_position.z)
+				var to_s: Vector3 = (shooter.global_position + Vector3(0.0, 1.1, 0.0)) - spawn_pos
 				if to_s.length_squared() > 0.001:
-					aim_dir = to_s.normalized()
+					aim_3d = to_s.normalized()
 			_spawn_projectile(
-				_player.global_position + Vector3(aim_dir.x, 1.1, aim_dir.y),
-				aim_dir * Tuning.EMBER_F2_SPEED,
+				spawn_pos,
+				aim_3d * Tuning.EMBER_F2_SPEED,
 				incoming_dmg * Tuning.MOON_GUARD_REFLECT_MULT,
 				_ORB_HIT_RADIUS,
 				Arsenal.STYLE_MOON,
@@ -153,8 +154,7 @@ func _handle_style_switch(now: float) -> void:
 	if not Input.is_action_just_pressed(InputActions.SWITCH_STYLE):
 		return
 	if arsenal.switch_style(now):
-		_cancel_charge()
-		_stop_guard()
+		cancel_held_actions()
 		_combo_index = 0
 		var col: Color = _EMBER_COLOR if arsenal.active == Arsenal.STYLE_EMBER else _MOON_COLOR
 		_spawn_box_vfx(_player.global_position + Vector3(0.0, 1.0, 0.0), Vector3(1.2, 0.25, 1.2), col, 0.16, _player.facing)
@@ -209,9 +209,10 @@ func _handle_form1(now: float) -> void:
 			continue
 		var t_pos := Vector2(t.global_position.x, t.global_position.z)
 		if Targeting.in_arc(origin, _player.facing, t_pos, atk_range, arc_deg):
+			var tid: int = t.get_instance_id()
 			if _apply_hit(t, base_dmg, arsenal.active, is_res, false, now):
 				landed_any = true
-				hit_ids[t.get_instance_id()] = true
+				hit_ids[tid] = true
 
 	# Moonlight 2nd combo hit fires a 12 m crescent wave along facing
 	if not is_ember and _combo_index == 2:
@@ -241,9 +242,10 @@ func _fire_moonlight_wave(targets: Array[Node3D], is_res: bool, now: float, hit_
 			continue
 		var perp: float = absf(rel.x * (-dir.y) + rel.y * dir.x)
 		if perp <= _WAVE_HALF_WIDTH:
+			var tid: int = t.get_instance_id()
 			if _apply_hit(t, Tuning.MOON_F1_WAVE_DMG, Arsenal.STYLE_MOON, is_res, false, now):
 				landed = true
-				hit_ids[t.get_instance_id()] = true
+				hit_ids[tid] = true
 	return landed
 
 
@@ -301,7 +303,7 @@ func _handle_form2(delta: float, now: float) -> void:
 		var aim: Vector2 = _player.facing.normalized()
 		_spawn_projectile(
 			_player.global_position + Vector3(aim.x * 1.1, 1.15, aim.y * 1.1),
-			aim * Tuning.EMBER_F2_SPEED,
+			Vector3(aim.x, 0.0, aim.y) * Tuning.EMBER_F2_SPEED,
 			orb_dmg,
 			Tuning.EMBER_F2_RADIUS,
 			Arsenal.STYLE_EMBER,
@@ -377,7 +379,7 @@ func _tick_fire_trail(delta: float, now: float) -> void:
 
 func _spawn_projectile(
 	pos: Vector3,
-	vel_xz: Vector2,
+	vel_3d: Vector3,
 	dmg: float,
 	burst_radius: float,
 	element: StringName,
@@ -391,7 +393,7 @@ func _spawn_projectile(
 	mesh.global_position = pos
 	_projectiles.append({
 		"pos": pos,
-		"vel": vel_xz,
+		"vel": vel_3d,
 		"dmg": dmg,
 		"radius": burst_radius,
 		"remaining": _ORB_MAX_LIFE,
@@ -408,9 +410,9 @@ func _tick_projectiles(delta: float, now: float) -> void:
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if get_world_3d() != null else null
 	for i: int in range(_projectiles.size() - 1, -1, -1):
 		var proj: Dictionary = _projectiles[i]
-		var vel: Vector2 = proj["vel"] as Vector2
+		var vel: Vector3 = proj["vel"] as Vector3
 		var prev_pos: Vector3 = proj["pos"] as Vector3
-		var pos: Vector3 = prev_pos + Vector3(vel.x * delta, 0.0, vel.y * delta)
+		var pos: Vector3 = prev_pos + vel * delta
 		proj["pos"] = pos
 		proj["remaining"] = float(proj["remaining"]) - delta
 		var mesh: MeshInstance3D = proj["mesh"] as MeshInstance3D
