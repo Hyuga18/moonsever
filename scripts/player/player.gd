@@ -6,6 +6,7 @@ var sim_time: float = 0.0
 var facing: Vector2 = Vector2(0.0, -1.0)
 var has_free_resonance: bool = false
 var grabbed: bool = false
+var external_pull: Vector2 = Vector2.ZERO
 
 const _GRAB_SPEED_SCALE: float = 0.35
 
@@ -57,8 +58,9 @@ func _physics_process(delta: float) -> void:
 		velocity.z = _dash_velocity.y
 	else:
 		var walk_speed: float = Tuning.PLAYER_WALK * (_GRAB_SPEED_SCALE if grabbed else 1.0)
-		velocity.x = wish_dir.x * walk_speed
-		velocity.z = wish_dir.y * walk_speed
+		velocity.x = wish_dir.x * walk_speed + external_pull.x
+		velocity.z = wish_dir.y * walk_speed + external_pull.y
+	external_pull = Vector2.ZERO
 
 	if not is_on_floor():
 		velocity.y -= Tuning.PLAYER_GRAVITY * delta
@@ -81,6 +83,26 @@ func _physics_process(delta: float) -> void:
 	_sync_visual(delta)
 	if camera_rig != null:
 		camera_rig.update_camera(delta, global_position)
+
+
+func reset_state(spawn_pos: Vector3) -> void:
+	stats = CombatStats.new(Tuning.PLAYER_HP, Tuning.PLAYER_HP, Tuning.SPIRIT_START)
+	sim_time = 0.0
+	facing = Vector2(0.0, -1.0)
+	has_free_resonance = false
+	grabbed = false
+	external_pull = Vector2.ZERO
+	_dodge_start = -100.0
+	_dash_remaining = 0.0
+	_dash_velocity = Vector2.ZERO
+	velocity = Vector3.ZERO
+	global_position = spawn_pos
+	restore_time_scale()
+	if visual != null:
+		visual.rotation.y = 0.0
+	if camera_rig != null:
+		camera_rig.reset_camera()
+	reset_physics_interpolation()
 
 
 func start_dodge(dir: Vector2) -> void:

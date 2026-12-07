@@ -16,6 +16,8 @@ const _TEXT_MUTED := Color(0.64, 0.71, 0.84, 1.0)
 const _CONFLICT_BG := Color(0.24, 0.10, 0.11, 0.96)
 const _CONFLICT_BORDER := Color(0.88, 0.35, 0.28, 1.0)
 
+var pause_locked: bool = false
+
 var _bindings: Dictionary = {}
 var _save_path: String = BindingsStore.CONFIG_PATH
 var _capturing: StringName = &""
@@ -73,6 +75,8 @@ func has_pending_conflict() -> bool:
 
 
 func open_pause() -> void:
+	if pause_locked:
+		return
 	_clear_capture_and_conflict()
 	var was_open: bool = visible
 	if not was_open:
@@ -89,6 +93,8 @@ func open_pause() -> void:
 
 
 func open_controls() -> void:
+	if pause_locked:
+		return
 	_clear_capture_and_conflict()
 	if not visible:
 		_previous_mouse_mode = Input.mouse_mode
@@ -237,6 +243,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var k: InputEventKey = event as InputEventKey
 		if k.pressed and not k.echo and (k.physical_keycode == KEY_ESCAPE or k.keycode == KEY_ESCAPE):
+			if pause_locked and not visible:
+				return
 			get_viewport().set_input_as_handled()
 			if not visible:
 				open_pause()
