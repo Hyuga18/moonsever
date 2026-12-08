@@ -11,36 +11,47 @@ extends Node3D
 @onready var _matron: MatronBoss = $Matron
 
 const _INITIAL_RUN_SEED: int = 104729
-const _SANDBOX_HUSK_DIST: float = 6.0
-const _SANDBOX_WAILER_DIST: float = 7.0
-const _SANDBOX_SPAWN_MARGIN: float = 4.0
-const _SANDBOX_MIN_CLEARANCE: float = 2.5
-const _SANDBOX_LATERAL_OFFSETS: Array[float] = [0.0, -2.2, 2.2, -3.8, 3.8]
 
 var night: NightState = NightState.new()
 var sandbox: SandboxState = SandboxState.new()
 var realm: RealmState = RealmState.new()
 var pressure: NightPressure = NightPressure.new()
 var progress_path: String = ProgressStore.CONFIG_PATH
-var progress: ProgressStore = ProgressStore.new()
-var run_seed: int = _INITIAL_RUN_SEED
-var run_embers: int = 0
-var blood_moon_level: int = 0
+
+# Run flow, sandbox, and Realm live in their own controllers; main.gd is the composition root.
+var _run: RunDirector = RunDirector.new(sandbox, _INITIAL_RUN_SEED)
+var _sandbox_ctl: SandboxController = SandboxController.new()
+var _realm_ctl: RealmController = RealmController.new()
+
+# Run state read by tests, the HUD, and the map lives on RunDirector.
+var progress: ProgressStore:
+	get:
+		return _run.progress
+	set(value):
+		_run.progress = value
+var run_seed: int:
+	get:
+		return _run.run_seed
+var run_embers: int:
+	get:
+		return _run.run_embers
+var blood_moon_level: int:
+	get:
+		return _run.blood_moon_level
+var _sandbox_used: bool:
+	get:
+		return _run.sandbox_used
+var _realm_visual: Node3D:
+	get:
+		return _realm_ctl.visual
 
 var _forms: FormRunner
 var _lantern: LanternController
 var _sfx: SfxPlayer
-var _realm_visual: Node3D
-var _realm_wall_mat: StandardMaterial3D
-var _realm_ring_mat: StandardMaterial3D
-var _sandbox_spawn_seq: int = 0
 var _time_since_combat: float = 0.0
 var _last_player_hp: float = Tuning.PLAYER_HP
 var _settings_path: String = CombatFeel.SETTINGS_PATH
 var _nearest_interact: Dictionary = {}
-var _bm_mods: Dictionary = BloodMoonRules.modifiers(0)
-var _end_persisted: bool = false
-var _sandbox_used: bool = false
 var _style_offer_shown: bool = false
 var _pending_style_offer: StringName = &""
 var _env_hazard_accum: float = 0.0
@@ -81,10 +92,16 @@ func _ready() -> void:
 			_lantern.area_impact.connect(_on_area_impact)
 			_lantern.flare_triggered.connect(_on_lantern_flare_triggered)
 
+	_realm_ctl.setup(realm, night, _player, _forms, _matron, _sfx, Callable(self, &"_on_element_impact"))
+	_sandbox_ctl.setup(
+		sandbox, _run, night, realm, pressure, _player, _forms, _lantern, _controls_menu, _enemy_spawner, _matron,
+		Callable(self, &"_sync_hud"), Callable(self, &"_on_retry_requested"), Callable(self, &"_note_player_hp"),
+	)
+
 	if _enemy_spawner != null:
 		_enemy_spawner.wailer_cast_started.connect(_on_wailer_cast_started)
-		_enemy_spawner.enemy_killed.connect(_on_enemy_killed)
-		_enemy_spawner.nest_cleared.connect(_on_nest_cleared)
+		_enemy_spawner.enemy_killed.connect(_run.on_enemy_killed)
+		_enemy_spawner.nest_cleared.connect(_run.on_nest_cleared)
 		_enemy_spawner.time_scale_fn = Callable(realm, &"enemy_time_scale")
 		_enemy_spawner.enemy_damage_mult_fn = Callable(self, &"_enemy_damage_mult")
 		_enemy_spawner.enemy_speed_mult_fn = Callable(self, &"_enemy_speed_mult")
@@ -98,12 +115,12 @@ func _ready() -> void:
 		_controls_menu.setup(bindings)
 		_controls_menu.set_resonance_mult(resonance_mult)
 		_controls_menu.resonance_window_changed.connect(_on_resonance_window_changed)
-		_controls_menu.sandbox_flag_toggled.connect(_on_sandbox_flag_toggled)
-		_controls_menu.sandbox_all_toggled.connect(_on_sandbox_all_toggled)
-		_controls_menu.sandbox_action_requested.connect(_on_sandbox_action_requested)
-		_controls_menu.sandbox_styles_changed.connect(_on_sandbox_styles_changed)
+		_controls_menu.sandbox_flag_toggled.connect(_sandbox_ctl.on_flag_toggled)
+		_controls_menu.sandbox_all_toggled.connect(_sandbox_ctl.on_all_toggled)
+		_controls_menu.sandbox_action_requested.connect(_sandbox_ctl.on_action_requested)
+		_controls_menu.sandbox_styles_changed.connect(_sandbox_ctl.on_styles_changed)
 		_controls_menu.return_to_hub_requested.connect(_return_to_hinomori)
-		_controls_menu.menu_closed.connect(_on_menu_closed)
+		_controls_menu.menu_closed.connect(_sandbox_ctl.on_menu_closed)
 		if _hud != null:
 			_controls_menu.bindings_changed.connect(_hud.update_bindings)
 		if _map_overlay != null:
@@ -125,44 +142,26 @@ func _ready() -> void:
 
 	if _matron != null:
 		_matron.woken.connect(_on_matron_woken)
-		_matron.empty_house_entered.connect(_on_matron_empty_house_entered)
+		_matron.empty_house_entered.connect(_realm_ctl.on_matron_empty_house_entered)
 		_matron.time_scale_fn = Callable(self, &"_matron_time_scale")
 
-	_build_realm_visual()
+	_realm_ctl.build_visual(self)
 	start_run(_INITIAL_RUN_SEED)
 
 
 func start_run(seed_value: int) -> void:
-	run_seed = seed_value
-	run_embers = 0
-	_end_persisted = false
-	_sandbox_used = sandbox.is_any_active()
 	_style_offer_shown = false
 	_pending_style_offer = &""
 	_env_hazard_accum = 0.0
-	_sandbox_spawn_seq = 0
+	_sandbox_ctl.spawn_seq = 0
 	_time_since_combat = 0.0
 	_nearest_interact.clear()
 	night.reset()
 	realm.reset()
 	pressure.reset()
+	var meal_hp_bonus: float = _run.begin(seed_value, pressure)
 
-	blood_moon_level = progress.blood_moon_selected
-	_bm_mods = BloodMoonRules.modifiers(blood_moon_level)
-	var meal_hp_bonus: float = 0.0
-	if progress.consume_cook_meal():
-		meal_hp_bonus = ProgressStore.COOK_MEAL_HP_BONUS
-		_save_progress()
-
-	pressure.oil_max = Tuning.LANTERN_OIL_MAX + progress.bonus_oil_max()
-	pressure.oil = pressure.oil_max
-	pressure.extra_oil_burn_mult = progress.oil_burn_mult() * float(_bm_mods["oil_burn_mult"])
-	pressure.moon_speed_mult = float(_bm_mods["moon_speed_mult"])
-	pressure.extra_enemy_dmg_mult = float(_bm_mods["enemy_dmg_mult"])
-	pressure.extra_player_dmg_mult = progress.blade_damage_mult()
-	pressure.dawn_bonus_mult = progress.dawn_bonus_mult()
-
-	_sync_realm_visual()
+	_realm_ctl.sync_visual()
 	if _interact_overlay != null and _interact_overlay.is_open():
 		_interact_overlay.close_overlay()
 	if _map_overlay != null and _map_overlay.is_open():
@@ -179,7 +178,7 @@ func start_run(seed_value: int) -> void:
 		_hud.hide_outcome()
 
 	if _field != null:
-		var layout: Dictionary = _field.build(run_seed, int(_bm_mods["shrine_penalty"]))
+		var layout: Dictionary = _field.build(run_seed, int(_run.bm_mods["shrine_penalty"]))
 		var spawn: Vector2 = layout["player_spawn"] as Vector2
 		if _player != null:
 			var spawn_3d := Vector3(spawn.x, YugureField.height_at(spawn.x, spawn.y) + 0.05, spawn.y)
@@ -196,7 +195,7 @@ func start_run(seed_value: int) -> void:
 		if _enemy_spawner != null:
 			_enemy_spawner.setup(_player, _forms, _lantern)
 			_enemy_spawner.spawn_nests(_field.nest_points)
-			_enemy_spawner.spawn_v04_encounters(layout, int(_bm_mods["extra_elites"]))
+			_enemy_spawner.spawn_v04_encounters(layout, int(_run.bm_mods["extra_elites"]))
 		if _matron != null:
 			var sq: Dictionary = layout["boss_square"] as Dictionary
 			var center: Vector2 = sq["center"] as Vector2
@@ -210,7 +209,7 @@ func start_run(seed_value: int) -> void:
 	if _sky_controller != null:
 		_sky_controller.set_realm_tint(&"", 0.0)
 		_sky_controller.set_night_time(0.0)
-	_apply_sandbox_state(true)
+	_sandbox_ctl.apply_state(true)
 	if _player != null:
 		_last_player_hp = _player.stats.hp
 
@@ -227,7 +226,7 @@ func _physics_process(delta: float) -> void:
 	if night.boss_awake and not was_awake and _matron != null and not _matron.is_awake() and not _matron.is_defeated():
 		_matron.wake()
 
-	_step_realm_and_clash(delta)
+	_realm_ctl.step(delta)
 
 	if _player != null:
 		var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
@@ -260,13 +259,8 @@ func _physics_process(delta: float) -> void:
 
 	var player_dead: bool = _player != null and not _player.stats.god_mode and _player.stats.hp <= 0.0
 	var boss_defeated: bool = _matron != null and _matron.is_defeated()
-	if (boss_defeated or player_dead) and (realm.is_clash_in_progress() or realm.clash_feedback_left > 0.0):
-		realm.clash_state = RealmState.CLASH_IDLE
-		realm.clash_timer = 0.0
-		realm.clash_feedback_left = 0.0
-		realm.clash_last_result = &""
-		if _matron != null:
-			_matron.clash_paused = false
+	if boss_defeated or player_dead:
+		_realm_ctl.abort_clash()
 	var prev_outcome: StringName = night.outcome
 	night.resolve(player_dead, boss_defeated)
 
@@ -411,41 +405,16 @@ func _enemy_speed_mult() -> float:
 
 
 func _enemy_hp_mult() -> float:
-	return float(_bm_mods.get("enemy_hp_mult", 1.0))
+	return float(_run.bm_mods.get("enemy_hp_mult", 1.0))
 
 
 func _matron_time_scale(pos_xz: Vector2) -> float:
 	var status_s: float = _forms.target_time_scale(_matron) if (_forms != null and _matron != null) else 1.0
-	return realm.enemy_time_scale(pos_xz) * float(_bm_mods.get("matron_speed_mult", 1.0)) * status_s
-
-
-func _save_progress() -> void:
-	if progress.path.is_empty():
-		return
-	var save_err: Error = progress.save_to_disk()
-	if save_err != OK:
-		push_warning("Main: failed to save progress to %s (err=%d)" % [progress.path, save_err])
-
-
-func _award_run_embers(base_amount: int) -> void:
-	if base_amount <= 0 or _sandbox_used or sandbox.is_any_active():
-		return
-	var mult: float = float(_bm_mods.get("ember_mult", 1.0)) * progress.ember_gain_mult()
-	var gained: int = maxi(1, int(roundf(float(base_amount) * mult)))
-	run_embers += gained
-	progress.add_embers(gained)
-
-
-func _on_enemy_killed(ember_reward: int, _is_elite: bool) -> void:
-	_award_run_embers(ember_reward)
-
-
-func _on_nest_cleared(ember_reward: int) -> void:
-	_award_run_embers(ember_reward)
+	return realm.enemy_time_scale(pos_xz) * float(_run.bm_mods.get("matron_speed_mult", 1.0)) * status_s
 
 
 func _return_to_hinomori() -> void:
-	_save_progress()
+	_run.save_progress()
 	if _player != null:
 		_player.restore_time_scale()
 	get_tree().paused = false
@@ -534,7 +503,7 @@ func try_interact() -> bool:
 			return false
 		pressure.shrines_kindled += 1
 		pressure.refill_oil(Tuning.SHRINE_OIL_REFILL)
-		_award_run_embers(Tuning.EMBER_SHRINE)
+		_run.award_embers(Tuning.EMBER_SHRINE)
 		_player.stats.hp = minf(_player.stats.max_hp, _player.stats.hp + Tuning.SHRINE_KINDLE_HEAL)
 		_last_player_hp = _player.stats.hp
 		_nearest_interact.clear()
@@ -558,7 +527,7 @@ func try_interact() -> bool:
 			return false
 		var surv_id: StringName = surv["id"] as StringName
 		if progress.record_survivor(surv_id):
-			_save_progress()
+			_run.save_progress()
 		_nearest_interact.clear()
 		if _sfx != null:
 			_sfx.play(&"resonance", 0.03, -4.0)
@@ -579,7 +548,7 @@ func try_interact() -> bool:
 			return false
 		var note_id: StringName = note["id"] as StringName
 		if progress.record_note(note_id):
-			_save_progress()
+			_run.save_progress()
 		if _sfx != null:
 			_sfx.play(&"resonance", 0.04, -5.0)
 		if _interact_overlay != null:
@@ -635,280 +604,21 @@ func _on_matron_woken() -> void:
 	night.wake_boss()
 
 
-func _on_matron_empty_house_entered() -> void:
-	var opened_prompt: bool = realm.begin_clash()
-	_sync_realm_visual()
-	if _sfx != null:
-		_sfx.play(&"realm_open", 0.02, -2.5)
-	if _player != null and _player.camera_rig != null:
-		_player.camera_rig.add_shake(0.22)
-	if _matron != null:
-		if opened_prompt:
-			_matron.clash_paused = true
-		else:
-			_matron.apply_clash_result(false)
-
-
 func try_activate_realm() -> bool:
-	if _player == null or _forms == null or night.outcome != NightState.OUTCOME_RUNNING:
-		return false
-	var center := Vector2(_player.global_position.x, _player.global_position.z)
-	if not realm.activate(_forms.arsenal.active, center):
-		return false
-	if realm.active_style == Arsenal.STYLE_FROST:
-		_on_element_impact(Arsenal.STYLE_FROST, _player.global_position, Tuning.REALM_RADIUS)
-	_sync_realm_visual()
-	if _sfx != null:
-		_sfx.play(&"realm_open", 0.03, -3.0)
-	if _player.camera_rig != null:
-		_player.camera_rig.add_shake(0.16)
-	return true
+	return _realm_ctl.try_activate()
 
 
 func press_clash_input() -> StringName:
-	var res: StringName = realm.press_clash()
-	if res == RealmState.CLASH_WON or res == RealmState.CLASH_LOST:
-		_finish_clash(res == RealmState.CLASH_WON)
-	return res
-
-
-func _finish_clash(won: bool) -> void:
-	if _matron != null:
-		_matron.apply_clash_result(won)
-	if _sfx != null:
-		_sfx.play(&"parry" if won else &"impact", 0.02, -2.0)
-	if _player != null and _player.camera_rig != null:
-		_player.camera_rig.add_shake(0.26 if won else 0.14)
-
-
-func _step_realm_and_clash(delta: float) -> void:
-	if realm.is_clash_in_progress():
-		if Input.is_action_just_pressed(InputActions.REALM):
-			press_clash_input()
-		if realm.is_clash_in_progress():
-			var timed_out: StringName = realm.tick_clash(CombatFeel.unscaled_dt(delta))
-			if timed_out == RealmState.CLASH_LOST:
-				_finish_clash(false)
-	elif Input.is_action_just_pressed(InputActions.REALM):
-		try_activate_realm()
-
-	var tick_style: StringName = realm.active_style
-	var tick_center: Vector2 = realm.center_xz
-	var realm_ticks: int = realm.tick(delta)
-	if realm_ticks > 0 and tick_style != &"" and _forms != null and _player != null:
-		var prev_phase: StringName = _matron.brain.phase if _matron != null else &""
-		for _t: int in range(realm_ticks):
-			if tick_style == Arsenal.STYLE_EMBER:
-				var tick_dmg: float = Tuning.REALM_EMBER_DPS * Tuning.REALM_EMBER_TICK
-				_forms.apply_realm_ember_tick(tick_center, Tuning.REALM_RADIUS, tick_dmg, _player.sim_time)
-			elif tick_style == Arsenal.STYLE_STORM:
-				_forms.apply_realm_storm_tick(tick_center, Tuning.REALM_RADIUS, Tuning.REALM_STORM_DMG, _player.sim_time)
-			elif tick_style == Arsenal.STYLE_FROST:
-				_forms.apply_realm_frost_tick(tick_center, Tuning.REALM_RADIUS, Tuning.REALM_FROST_DMG, _player.sim_time)
-			if _matron != null and _matron.brain.phase != prev_phase and _matron.brain.phase == MatronBrain.PHASE_EMPTY_HOUSE:
-				break
-	_sync_realm_visual()
-
-
-func _build_realm_visual() -> void:
-	_realm_visual = Node3D.new()
-	_realm_visual.name = "RealmDome"
-	_realm_visual.visible = false
-	add_child(_realm_visual)
-
-	var wall := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = Tuning.REALM_RADIUS
-	cyl.bottom_radius = Tuning.REALM_RADIUS
-	cyl.height = 5.2
-	cyl.radial_segments = 32
-	cyl.cap_top = false
-	cyl.cap_bottom = false
-	wall.mesh = cyl
-	wall.position = Vector3(0.0, 2.6, 0.0)
-	_realm_wall_mat = StandardMaterial3D.new()
-	_realm_wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_realm_wall_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_realm_wall_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_realm_wall_mat.emission_enabled = true
-	_realm_wall_mat.emission_energy_multiplier = 1.4
-	wall.material_override = _realm_wall_mat
-	wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_realm_visual.add_child(wall)
-
-	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = Tuning.REALM_RADIUS - 0.28
-	torus.outer_radius = Tuning.REALM_RADIUS + 0.12
-	torus.rings = 40
-	torus.ring_segments = 8
-	ring.mesh = torus
-	ring.position = Vector3(0.0, 0.18, 0.0)
-	_realm_ring_mat = StandardMaterial3D.new()
-	_realm_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_realm_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_realm_ring_mat.emission_enabled = true
-	_realm_ring_mat.emission_energy_multiplier = 2.4
-	ring.material_override = _realm_ring_mat
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_realm_visual.add_child(ring)
-
-
-func _sync_realm_visual() -> void:
-	if _realm_visual == null:
-		return
-	var active: bool = realm.is_active()
-	_realm_visual.visible = active
-	if not active:
-		return
-	var gy: float = YugureField.height_at(realm.center_xz.x, realm.center_xz.y)
-	_realm_visual.global_position = Vector3(realm.center_xz.x, gy, realm.center_xz.y)
-	var fade: float = clampf(realm.active_left / 1.0, 0.2, 1.0)
-	var base_col: Color = Arsenal.style_color(realm.active_style)
-	var col := Color(base_col.r, base_col.g, base_col.b, 1.0)
-	if _realm_wall_mat != null:
-		_realm_wall_mat.albedo_color = Color(col.r, col.g, col.b, 0.12 * fade)
-		_realm_wall_mat.emission = col
-	if _realm_ring_mat != null:
-		_realm_ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.85 * fade)
-		_realm_ring_mat.emission = col
+	return _realm_ctl.press_clash_input()
 
 
 func _on_retry_requested() -> void:
-	var next_seed: int = int((run_seed * 1664525 + 1013904223) & 0x7fffffff)
-	if next_seed == run_seed:
-		next_seed += 1
-	start_run(next_seed)
+	start_run(_run.next_seed())
 
 
-func _on_menu_closed() -> void:
-	_sandbox_spawn_seq = 0
-
-
-func _apply_sandbox_state(refill_active: bool) -> void:
-	var stats: CombatStats = _player.stats if _player != null else null
-	var arsenal: Arsenal = _forms.arsenal if _forms != null else null
-	var rules: LanternRules = _lantern.rules if _lantern != null else null
-	sandbox.apply_to(stats, arsenal, rules, night)
+func _note_player_hp() -> void:
 	if _player != null:
-		_player.allow_dodge_cancel = sandbox.zero_cooldowns
-	if refill_active:
-		for key: StringName in SandboxState.KEYS:
-			if sandbox.get_flag(key):
-				_refill_sandbox_resource(key)
-	if _controls_menu != null:
-		_controls_menu.sync_sandbox(sandbox.to_dict())
-		if _forms != null:
-			_controls_menu.sync_sandbox_styles(_forms.arsenal.carried)
-	_sync_hud(0.0)
-
-
-func _refill_sandbox_resource(key: StringName) -> void:
-	if night.outcome != NightState.OUTCOME_RUNNING:
-		return
-	if key == SandboxState.KEY_UNLIMITED_SPIRIT and _player != null:
-		_player.stats.spirit = _player.stats.max_spirit
-	elif key == SandboxState.KEY_GOD_MODE and _player != null:
-		_player.stats.hp = _player.stats.max_hp
 		_last_player_hp = _player.stats.hp
-	elif key == SandboxState.KEY_UNLIMITED_FLARE and _lantern != null:
-		_lantern.rules.charges = Tuning.LANTERN_FLARE_CHARGES
-		pressure.oil = pressure.oil_max
-
-
-func _on_sandbox_flag_toggled(key: StringName, enabled: bool) -> void:
-	if not sandbox.set_flag(key, enabled):
-		return
-	if enabled:
-		_sandbox_used = true
-		_refill_sandbox_resource(key)
-	_apply_sandbox_state(false)
-	if _controls_menu != null:
-		_controls_menu.set_sandbox_status("%s: %s." % [
-			SandboxState.display_label(key),
-			"ON" if enabled else "OFF",
-		])
-
-
-func _on_sandbox_all_toggled(enabled: bool) -> void:
-	if enabled:
-		_sandbox_used = true
-	sandbox.set_all(enabled)
-	_apply_sandbox_state(enabled)
-	if _controls_menu != null:
-		_controls_menu.set_sandbox_status("All sandbox toggles ON." if enabled else "All sandbox toggles OFF.")
-
-
-func _on_sandbox_styles_changed(first: StringName, second: StringName) -> void:
-	if _forms == null:
-		return
-	if not _forms.arsenal.set_carried(first, second):
-		return
-	_sandbox_used = true
-	_forms.cancel_held_actions()
-	_forms.reset_swing_state()
-	if _controls_menu != null:
-		_controls_menu.sync_sandbox_styles(_forms.arsenal.carried)
-		_controls_menu.set_sandbox_status("Carried Styles: %s + %s." % [
-			Arsenal.display_name(first),
-			Arsenal.display_name(second),
-		])
-	_sync_hud(0.0)
-
-
-func _on_sandbox_action_requested(action: StringName) -> void:
-	if action == ControlsMenu.SANDBOX_ACTION_RESET_RUN:
-		_on_retry_requested()
-		return
-	if night.outcome != NightState.OUTCOME_RUNNING:
-		return
-	_sandbox_used = true
-	match action:
-		ControlsMenu.SANDBOX_ACTION_WAKE_MATRON:
-			if _matron == null:
-				return
-			if _matron.is_defeated():
-				if _controls_menu != null:
-					_controls_menu.set_sandbox_status("Matron defeated. Reset run first.")
-			elif _matron.is_awake():
-				if _controls_menu != null:
-					_controls_menu.set_sandbox_status("Matron is already awake.")
-			else:
-				_matron.wake()
-				_sync_hud(0.0)
-				if _controls_menu != null:
-					_controls_menu.set_sandbox_status("Matron awakened.")
-		ControlsMenu.SANDBOX_ACTION_FILL_REALM:
-			realm.fill()
-			_sync_hud(0.0)
-			if _controls_menu != null:
-				_controls_menu.set_sandbox_status("Realm meter filled (100%).")
-		ControlsMenu.SANDBOX_ACTION_SPAWN_HUSK:
-			if _enemy_spawner != null and _player != null:
-				_enemy_spawner.spawn_husk_at(_sandbox_spawn_point(_SANDBOX_HUSK_DIST), true, false)
-				if _controls_menu != null:
-					_controls_menu.set_sandbox_status("Spawned awake Husk.")
-		ControlsMenu.SANDBOX_ACTION_SPAWN_WAILER:
-			if _enemy_spawner != null and _player != null:
-				_enemy_spawner.spawn_wailer_at(_sandbox_spawn_point(_SANDBOX_WAILER_DIST), true)
-				if _controls_menu != null:
-					_controls_menu.set_sandbox_status("Spawned awake Wailer.")
-
-
-func _sandbox_spawn_point(dist: float) -> Vector2:
-	var dir: Vector2 = _player.facing.normalized() if _player.facing.length_squared() > 0.0001 else Vector2(0.0, -1.0)
-	var right := Vector2(-dir.y, dir.x)
-	var lateral: float = _SANDBOX_LATERAL_OFFSETS[_sandbox_spawn_seq % _SANDBOX_LATERAL_OFFSETS.size()]
-	var radial_bump: float = float(_sandbox_spawn_seq / _SANDBOX_LATERAL_OFFSETS.size()) * 1.8
-	_sandbox_spawn_seq += 1
-	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
-	var limit: float = YugureField.FIELD_HALF - _SANDBOX_SPAWN_MARGIN
-	var candidate: Vector2 = player_xz + dir * (dist + radial_bump) + right * lateral
-	var clamped := Vector2(clampf(candidate.x, -limit, limit), clampf(candidate.y, -limit, limit))
-	if clamped.distance_to(player_xz) < _SANDBOX_MIN_CLEARANCE:
-		var flipped: Vector2 = player_xz - dir * (dist + radial_bump) + right * lateral
-		clamped = Vector2(clampf(flipped.x, -limit, limit), clampf(flipped.y, -limit, limit))
-	return clamped
 
 
 func _present_end_screen() -> void:
@@ -926,19 +636,7 @@ func _present_end_screen() -> void:
 	get_tree().paused = true
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	var bm_msg: String = ""
-	if not _end_persisted:
-		_end_persisted = true
-		if _sandbox_used or sandbox.is_any_active():
-			bm_msg = "Sandbox active — Embers and Blood Moon unlocks disabled."
-		else:
-			if night.outcome == NightState.OUTCOME_WON:
-				_award_run_embers(Tuning.EMBER_MATRON)
-				var prev_max_bm: int = progress.blood_moon_max_unlocked
-				progress.record_matron_clear(blood_moon_level)
-				if progress.blood_moon_max_unlocked > prev_max_bm:
-					bm_msg = "Unlocked %s at Hinomori Shrine!" % BloodMoonRules.level_label(progress.blood_moon_max_unlocked)
-			_save_progress()
+	var bm_msg: String = _run.settle_end(night.outcome)
 	if _hud != null:
 		var broken: int = _matron.brain.broken_mask_count() if _matron != null else 0
 		_hud.show_outcome(night.outcome, night.t, broken, run_embers, progress.embers, bm_msg)

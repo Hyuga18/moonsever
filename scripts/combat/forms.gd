@@ -18,7 +18,6 @@ const _GOLD_COLOR := Color(1.0, 0.88, 0.45, 0.95)
 const _STEAM_COLOR := Color(0.86, 0.94, 0.98, 0.82)
 const _ORB_MAX_LIFE: float = 1.6
 const _ORB_HIT_RADIUS: float = 0.75
-const _WAVE_HALF_WIDTH: float = 1.2
 
 var arsenal: Arsenal = Arsenal.new()
 var marks: Dictionary = {}
@@ -41,32 +40,46 @@ var _buf_form1: bool = false
 var _buf_form2: bool = false
 var _buf_form3: bool = false
 
-var _charging_orb: bool = false
-var _charge_time: float = 0.0
-var _charge_mesh: MeshInstance3D
-
-var _guarding: bool = false
-var _guard_start: float = -100.0
-var _guard_mesh: MeshInstance3D
-
 var _trail_emit_left: float = 0.0
 var _trail_emit_element: StringName = &""
 var _trail_step_accum: float = 0.0
 var _has_last_patch: bool = false
 var _last_patch_pos: Vector3 = Vector3.ZERO
 var _trail_patches: Array[Dictionary] = []
-var _tornadoes: Array[Dictionary] = []
-var _ice_wall: StaticBody3D = null
-var _ice_wall_left: float = 0.0
-var _thunder_dash_left: float = 0.0
-var _thunder_dash_prev: Vector3 = Vector3.ZERO
-var _thunder_dash_impact_pos: Vector3 = Vector3.ZERO
-var _thunder_dash_hit_ids: Dictionary = {}
 var _prune_accum: float = 0.0
 var _projectiles: Array[Dictionary] = []
 var _vfx: Array[Dictionary] = []
 var _spark_mesh: BoxMesh
 var _spark_mats: Dictionary = {}
+
+# Per-Style Form logic (scripts/combat/styles/). FormRunner keeps input, combo, Spirit,
+# Resonance, signals, and the shared hit/VFX helpers, and dispatches by arsenal.active.
+var _ember: EmberForms
+var _moon: MoonForms
+var _storm: StormForms
+var _frost: FrostForms
+
+# Style state that tests read or set directly on the runner.
+var _guarding: bool:
+	get:
+		return _moon.guarding
+	set(value):
+		_moon.guarding = value
+var _guard_start: float:
+	get:
+		return _moon.guard_start
+	set(value):
+		_moon.guard_start = value
+var _ice_wall: StaticBody3D:
+	get:
+		return _frost.ice_wall
+
+
+func _init() -> void:
+	_ember = EmberForms.new(self)
+	_moon = MoonForms.new(self)
+	_storm = StormForms.new(self)
+	_frost = FrostForms.new(self)
 
 
 func _ready() -> void:
@@ -96,8 +109,7 @@ func reset_state() -> void:
 	_trail_emit_element = &""
 	_trail_step_accum = 0.0
 	_has_last_patch = false
-	_thunder_dash_left = 0.0
-	_thunder_dash_hit_ids.clear()
+	_storm.reset_dash()
 	_prune_accum = 0.0
 
 
@@ -124,28 +136,16 @@ func _clear_spawned_nodes() -> void:
 		if is_instance_valid(pm):
 			pm.queue_free()
 	_trail_patches.clear()
-	for torn: Dictionary in _tornadoes:
-		var tm: Node = torn.get("mesh", null) as Node
-		if is_instance_valid(tm):
-			tm.queue_free()
-	_tornadoes.clear()
-	_clear_ice_wall()
-
-
-func _clear_ice_wall() -> void:
-	if is_instance_valid(_ice_wall):
-		_ice_wall.collision_layer = 0
-		_ice_wall.queue_free()
-	_ice_wall = null
-	_ice_wall_left = 0.0
+	_storm.clear_tornadoes()
+	_frost.clear_ice_wall()
 
 
 func has_active_ice_wall() -> bool:
-	return is_instance_valid(_ice_wall) and _ice_wall_left > 0.0
+	return _frost.has_active_ice_wall()
 
 
 func active_tornado_count() -> int:
-	return _tornadoes.size()
+	return _storm.tornadoes.size()
 
 
 func status_key_for(target: Node3D) -> int:
@@ -186,13 +186,12 @@ func _notification(what: int) -> void:
 
 
 func start_guard(now: float) -> void:
-	_guarding = true
-	_guard_start = now
+	_moon.start_guard(now)
 
 
 func cancel_held_actions() -> void:
-	_cancel_charge()
-	_stop_guard()
+	_ember.cancel_charge()
+	_moon.stop_guard()
 	_clear_input_buffer()
 
 
@@ -208,7 +207,7 @@ func is_guarding() -> bool:
 
 
 func is_charging_orb() -> bool:
-	return _charging_orb
+	return _ember.charging
 
 
 func is_resonance_glint_visible() -> bool:
@@ -230,8 +229,8 @@ func _physics_process(delta: float) -> void:
 			_buf_form3 = true
 		# Keep active world-space projectiles, trails, tornadoes, ice wall, and VFX ticking during player hitstop.
 		_tick_trails(delta, now)
-		_tick_tornadoes(delta, now)
-		_tick_ice_wall(delta)
+		_storm.tick_tornadoes(delta, now)
+		_frost.tick_ice_wall(delta)
 		_tick_projectiles(delta, now)
 		_tick_vfx(delta)
 		return
@@ -244,15 +243,15 @@ func _physics_process(delta: float) -> void:
 
 	_handle_style_switch(now, want_switch)
 	if _guarding and not Input.is_action_pressed(InputActions.FORM2):
-		_stop_guard()
+		_moon.stop_guard()
 	_handle_form1(now, want_form1)
 	_tick_resonance_cue(now)
 	_handle_form2(delta, now, want_form2)
 	_handle_form3(now, want_form3)
-	_tick_thunder_dash(delta, now)
+	_storm.tick_thunder_dash(delta, now)
 	_tick_trails(delta, now)
-	_tick_tornadoes(delta, now)
-	_tick_ice_wall(delta)
+	_storm.tick_tornadoes(delta, now)
+	_frost.tick_ice_wall(delta)
 	_tick_projectiles(delta, now)
 	_tick_vfx(delta)
 	_prune_accum += delta
@@ -282,46 +281,7 @@ func resolve_incoming_attack(
 		attack_resolved.emit(&"hit")
 		return {"outcome": &"hit", "damage_taken": incoming_dmg, "stagger": 0.0}
 
-	var res: StringName = Arsenal.guard_result(now - _guard_start)
-	if res == &"parry":
-		_spawn_box_vfx(_player.global_position + Vector3(0.0, 1.1, 0.0), Vector3(1.8, 1.8, 0.2), _GOLD_COLOR, 0.18, _player.facing)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 1.1, 0.0), _GOLD_COLOR, 14, 5.8, 0.28)
-		if is_projectile:
-			var spawn_pos: Vector3 = _player.global_position + Vector3(0.0, 1.1, 0.0)
-			var aim_3d := Vector3(_player.facing.x, 0.0, _player.facing.y)
-			var aim_target: Node3D = shooter
-			if is_instance_valid(aim_target) and not aim_target.visible and aim_target.has_method(&"fallback_target"):
-				aim_target = aim_target.call(&"fallback_target") as Node3D
-			if is_instance_valid(aim_target) and aim_target.visible:
-				var to_s: Vector3 = (aim_target.global_position + Vector3(0.0, 1.1, 0.0)) - spawn_pos
-				if to_s.length_squared() > 0.001:
-					aim_3d = to_s.normalized()
-			_spawn_projectile(
-				spawn_pos,
-				aim_3d * Tuning.EMBER_F2_SPEED,
-				incoming_dmg * Tuning.MOON_GUARD_REFLECT_MULT,
-				_ORB_HIT_RADIUS,
-				Arsenal.STYLE_MOON,
-				true,
-			)
-			parry_landed.emit(true)
-			attack_resolved.emit(&"parry_reflect")
-			return {"outcome": &"parry_reflect", "damage_taken": 0.0, "stagger": 0.0}
-		parry_landed.emit(false)
-		attack_resolved.emit(&"parry")
-		return {"outcome": &"parry", "damage_taken": 0.0, "stagger": Tuning.MOON_GUARD_STAGGER_TIME}
-
-	if _player.stats.spend(Tuning.MOON_GUARD_BLOCK_COST):
-		attack_resolved.emit(&"block")
-		return {
-			"outcome": &"block",
-			"damage_taken": incoming_dmg * (1.0 - Tuning.MOON_GUARD_BLOCK_REDUCE),
-			"stagger": 0.0,
-		}
-	spirit_refused.emit()
-	_stop_guard()
-	attack_resolved.emit(&"guard_break")
-	return {"outcome": &"guard_break", "damage_taken": incoming_dmg, "stagger": 0.0}
+	return _moon.resolve_guarded_attack(incoming_dmg, is_projectile, shooter, now)
 
 
 func _handle_style_switch(now: float, buffered: bool = false) -> void:
@@ -338,7 +298,7 @@ func _handle_style_switch(now: float, buffered: bool = false) -> void:
 func _handle_form1(now: float, buffered: bool = false) -> void:
 	if not buffered and not Input.is_action_just_pressed(InputActions.FORM1):
 		return
-	if _guarding or _charging_orb:
+	if _guarding or _ember.charging:
 		return
 
 	var since_last: float = now - _last_swing_start
@@ -377,27 +337,18 @@ func _handle_form1(now: float, buffered: bool = false) -> void:
 	var origin := Vector2(_player.global_position.x, _player.global_position.z)
 	var vfx_color: Color = _GOLD_COLOR if is_res else Arsenal.style_color(style)
 
-	# Storm F1: Lightning Strike snaps to nearest target within 10 m, interrupts charging Wardens.
+	var landed_any: bool = false
 	if style == Arsenal.STYLE_STORM:
-		var bolt_target: Node3D = _pick_lightning_target(targets, Tuning.STORM_F1_RANGE)
-		var strike_pos: Vector3
-		var landed_storm: bool = false
-		if bolt_target != null:
-			var to_b := Vector2(bolt_target.global_position.x - origin.x, bolt_target.global_position.z - origin.y)
-			if to_b.length_squared() > 0.001:
-				_player.facing = to_b.normalized()
-			strike_pos = bolt_target.global_position
-			landed_storm = _apply_hit(bolt_target, Tuning.STORM_F1_DMG, Arsenal.STYLE_STORM, now, {"res": is_res})
-		else:
-			var aim_pt: Vector2 = origin + _player.facing.normalized() * 5.0
-			strike_pos = Vector3(aim_pt.x, YugureField.height_at(aim_pt.x, aim_pt.y), aim_pt.y)
-			element_impact.emit(Arsenal.STYLE_STORM, strike_pos, 2.0)
-		_spawn_lightning_bolt_vfx(strike_pos, vfx_color)
-		area_impact.emit(strike_pos, 2.2, 7.0)
-		if is_res and landed_storm:
-			_player.stats.gain_spirit(Tuning.SPIRIT_RESONANCE_REFUND)
-		return
+		landed_any = _storm.form1(targets, origin, is_res, vfx_color, now)
+	else:
+		landed_any = _melee_form1(style, targets, origin, is_res, vfx_color, now)
 
+	if is_res and landed_any:
+		_player.stats.gain_spirit(Tuning.SPIRIT_RESONANCE_REFUND)
+
+
+# Shared Ember/Moonlight/Frost Form 1 arc slash; Moonlight's 2nd combo hit adds a crescent wave.
+func _melee_form1(style: StringName, targets: Array[Node3D], origin: Vector2, is_res: bool, vfx_color: Color, now: float) -> bool:
 	var atk_range: float = Tuning.FROST_F1_RANGE if style == Arsenal.STYLE_FROST else (Tuning.EMBER_F1_RANGE if style == Arsenal.STYLE_EMBER else Tuning.MOON_F1_RANGE)
 	_snap_soft_target(targets, atk_range * 1.8)
 
@@ -426,91 +377,20 @@ func _handle_form1(now: float, buffered: bool = false) -> void:
 
 	# Moonlight 2nd combo hit fires a 12 m crescent wave along facing
 	if style == Arsenal.STYLE_MOON and _combo_index == 2:
-		if _fire_moonlight_wave(targets, is_res, now, hit_ids):
+		if _moon.fire_wave(targets, is_res, now, hit_ids):
 			landed_any = true
-
-	if is_res and landed_any:
-		_player.stats.gain_spirit(Tuning.SPIRIT_RESONANCE_REFUND)
-
-
-func _pick_lightning_target(targets: Array[Node3D], max_range: float) -> Node3D:
-	var origin := Vector2(_player.global_position.x, _player.global_position.z)
-	var dicts: Array[Dictionary] = []
-	var by_id: Dictionary = {}
-	var nearest: Node3D = null
-	var nearest_d_sq: float = INF
-	for t: Node3D in targets:
-		if not _is_live_target(t):
-			continue
-		var p := Vector2(t.global_position.x, t.global_position.z)
-		var d_sq: float = origin.distance_squared_to(p)
-		if d_sq <= max_range * max_range:
-			var id: int = t.get_instance_id()
-			by_id[id] = t
-			dicts.append({"id": id, "pos": p})
-			if d_sq < nearest_d_sq:
-				nearest_d_sq = d_sq
-				nearest = t
-	var soft: int = Targeting.soft_target(origin, _player.facing, dicts, max_range)
-	if soft != -1 and by_id.has(soft):
-		return by_id[soft] as Node3D
-	return nearest
-
-
-func _spawn_lightning_bolt_vfx(pos: Vector3, col: Color) -> void:
-	_spawn_box_vfx(pos + Vector3(0.0, 3.2, 0.0), Vector3(0.28, 6.4, 0.28), col, 0.22, Vector2(0.0, -1.0))
-	_spawn_particle_burst(pos + Vector3(0.0, 1.0, 0.0), col, 12, 5.4, 0.24)
-
-
-func _fire_moonlight_wave(targets: Array[Node3D], is_res: bool, now: float, hit_ids: Dictionary) -> bool:
-	var origin := Vector2(_player.global_position.x, _player.global_position.z)
-	var dir: Vector2 = _player.facing.normalized()
-	var wave_mid: Vector3 = _player.global_position + Vector3(dir.x * (Tuning.MOON_F1_WAVE_LEN * 0.5), 1.0, dir.y * (Tuning.MOON_F1_WAVE_LEN * 0.5))
-	var col: Color = _GOLD_COLOR if is_res else _MOON_COLOR
-	_spawn_box_vfx(wave_mid, Vector3(1.4, 0.12, Tuning.MOON_F1_WAVE_LEN), col, 0.22, dir)
-	_spawn_particle_burst(_player.global_position + Vector3(dir.x * 2.0, 1.0, dir.y * 2.0), col, 10, 5.2, 0.24)
-
-	var landed: bool = false
-	for t: Node3D in targets:
-		if not _is_live_target(t):
-			continue
-		if hit_ids.has(t.get_instance_id()):
-			continue
-		var rel := Vector2(t.global_position.x - origin.x, t.global_position.z - origin.y)
-		var along: float = rel.dot(dir)
-		if along < 0.0 or along > Tuning.MOON_F1_WAVE_LEN:
-			continue
-		var perp: float = absf(rel.x * (-dir.y) + rel.y * dir.x)
-		if perp <= _WAVE_HALF_WIDTH:
-			var tid: int = t.get_instance_id()
-			if _apply_hit(t, Tuning.MOON_F1_WAVE_DMG, Arsenal.STYLE_MOON, now, {"res": is_res, "heavy": true}):
-				landed = true
-				hit_ids[tid] = true
-	return landed
+	return landed_any
 
 
 func _handle_form2(delta: float, now: float, buffered: bool = false) -> void:
 	if arsenal.active == Arsenal.STYLE_MOON:
-		_cancel_charge()
-		if Input.is_action_pressed(InputActions.FORM2):
-			if not _guarding:
-				start_guard(now)
-				form_cast.emit(Arsenal.STYLE_MOON, 2)
-			if _guard_mesh != null:
-				_guard_mesh.visible = true
-				var mat: StandardMaterial3D = _guard_mesh.material_override as StandardMaterial3D
-				if mat != null:
-					var is_parry: bool = Arsenal.guard_result(now - _guard_start) == &"parry"
-					var guard_rgb: Color = _GOLD_COLOR if is_parry else _MOON_COLOR
-					mat.albedo_color = Color(guard_rgb.r, guard_rgb.g, guard_rgb.b, 0.32)
-					mat.emission = Color(guard_rgb.r, guard_rgb.g, guard_rgb.b, 1.0)
-		elif _guarding:
-			_stop_guard()
+		_ember.cancel_charge()
+		_moon.form2(now)
 		return
 
-	_stop_guard()
+	_moon.stop_guard()
 	if arsenal.active == Arsenal.STYLE_STORM or arsenal.active == Arsenal.STYLE_FROST:
-		_cancel_charge()
+		_ember.cancel_charge()
 		if not buffered and not Input.is_action_just_pressed(InputActions.FORM2):
 			return
 		if arsenal.cooldown_left(2, now) > 0.0:
@@ -520,53 +400,11 @@ func _handle_form2(delta: float, now: float, buffered: bool = false) -> void:
 			return
 		form_cast.emit(arsenal.active, 2)
 		if arsenal.active == Arsenal.STYLE_STORM:
-			_spawn_tornado()
+			_storm.spawn_tornado()
 		else:
-			_spawn_ice_wall(now)
+			_frost.spawn_ice_wall(now)
 		return
-	if Input.is_action_pressed(InputActions.FORM2):
-		if not _charging_orb:
-			if arsenal.cooldown_left(2, now) > 0.0:
-				return
-			if not _player.stats.infinite_spirit and _player.stats.spirit < arsenal.form_cost(Arsenal.STYLE_EMBER, 2):
-				if Input.is_action_just_pressed(InputActions.FORM2):
-					spirit_refused.emit()
-				return
-			_charging_orb = true
-			_charge_time = 0.0
-		_charge_time = minf(Tuning.EMBER_F2_MAX_CHARGE, _charge_time + delta)
-		if _charge_mesh != null:
-			_charge_mesh.visible = true
-			var s: float = lerpf(0.25, 0.65, _charge_time / Tuning.EMBER_F2_MAX_CHARGE)
-			_charge_mesh.scale = Vector3.ONE * s
-			_charge_mesh.position = Vector3(_player.facing.x * 1.1, 1.15, _player.facing.y * 1.1)
-	elif _charging_orb:
-		var held_time: float = _charge_time
-		_cancel_charge()
-		if held_time < Tuning.EMBER_F2_MIN_CHARGE:
-			return
-		if arsenal.cooldown_left(2, now) > 0.0:
-			return
-		if not arsenal.try_form(2, now, _player.stats):
-			spirit_refused.emit()
-			return
-		var charge_ratio: float = clampf(
-			(held_time - Tuning.EMBER_F2_MIN_CHARGE) / (Tuning.EMBER_F2_MAX_CHARGE - Tuning.EMBER_F2_MIN_CHARGE),
-			0.0,
-			1.0,
-		)
-		var orb_dmg: float = lerpf(Tuning.EMBER_F2_DMG_MIN, Tuning.EMBER_F2_DMG_MAX, charge_ratio)
-		var aim: Vector2 = _player.facing.normalized()
-		form_cast.emit(Arsenal.STYLE_EMBER, 2)
-		var orb_radius: float = Tuning.EMBER_F2_RADIUS + (Tuning.LAST_LIGHT_EMBER_F2_BONUS_R if _is_last_light() else 0.0)
-		_spawn_projectile(
-			_player.global_position + Vector3(aim.x * 1.1, 1.15, aim.y * 1.1),
-			Vector3(aim.x, 0.0, aim.y) * Tuning.EMBER_F2_SPEED,
-			orb_dmg,
-			orb_radius,
-			Arsenal.STYLE_EMBER,
-			false,
-		)
+	_ember.form2(delta, now)
 
 
 func _handle_form3(now: float, buffered: bool = false) -> void:
@@ -581,31 +419,13 @@ func _handle_form3(now: float, buffered: bool = false) -> void:
 	form_cast.emit(arsenal.active, 3)
 	var dir: Vector2 = _player.facing.normalized()
 	if arsenal.active == Arsenal.STYLE_EMBER:
-		_player.dash_to(dir, Tuning.EMBER_F3_DIST, Tuning.EMBER_F3_TIME)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.7, 0.0), _EMBER_COLOR, 12, 4.6, 0.28)
-		_start_trail(Arsenal.STYLE_EMBER, Tuning.EMBER_F3_TIME)
+		_ember.form3(dir)
 	elif arsenal.active == Arsenal.STYLE_MOON:
-		_spawn_box_vfx(_player.global_position + Vector3(0.0, 0.9, 0.0), Vector3(0.7, 1.6, 0.7), _MOON_COLOR, 0.2, dir)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.9, 0.0), _MOON_COLOR, 10, 4.4, 0.24)
-		_player.blink_to(dir, Tuning.MOON_F3_DIST)
-		_spawn_box_vfx(_player.global_position + Vector3(0.0, 0.9, 0.0), Vector3(0.9, 1.6, 0.9), _GOLD_COLOR, 0.16, dir)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.9, 0.0), _GOLD_COLOR, 10, 4.8, 0.24)
+		_moon.form3(dir)
 	elif arsenal.active == Arsenal.STYLE_STORM:
-		var scol: Color = Arsenal.style_color(Arsenal.STYLE_STORM)
-		_thunder_dash_prev = _player.global_position
-		_thunder_dash_impact_pos = _player.global_position
-		_thunder_dash_left = Tuning.STORM_F3_TIME
-		_thunder_dash_hit_ids.clear()
-		_player.dash_to(dir, Tuning.STORM_F3_DIST, Tuning.STORM_F3_TIME, true)
-		_spawn_box_vfx(_player.global_position + Vector3(dir.x * 2.0, 1.0, dir.y * 2.0), Vector3(0.6, 1.4, 4.0), scol, 0.2, dir)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.9, 0.0), scol, 14, 5.6, 0.24)
-		element_impact.emit(Arsenal.STYLE_STORM, _player.global_position, 1.8)
+		_storm.form3(dir)
 	elif arsenal.active == Arsenal.STYLE_FROST:
-		var fcol: Color = Arsenal.style_color(Arsenal.STYLE_FROST)
-		_player.dash_to(dir, Tuning.FROST_F3_DIST, Tuning.FROST_F3_TIME)
-		_spawn_particle_burst(_player.global_position + Vector3(0.0, 0.5, 0.0), fcol, 12, 4.4, 0.26)
-		_start_trail(Arsenal.STYLE_FROST, Tuning.FROST_F3_TIME)
-		element_impact.emit(Arsenal.STYLE_FROST, _player.global_position, 2.0)
+		_frost.form3(dir)
 
 
 func _start_trail(element: StringName, duration: float) -> void:
@@ -613,154 +433,6 @@ func _start_trail(element: StringName, duration: float) -> void:
 	_trail_emit_left = duration
 	_trail_step_accum = 0.0
 	_has_last_patch = false
-
-
-func _spawn_tornado() -> void:
-	var dir: Vector2 = _player.facing.normalized()
-	var cx: float = _player.global_position.x + dir.x * Tuning.STORM_F2_DIST
-	var cz: float = _player.global_position.z + dir.y * Tuning.STORM_F2_DIST
-	var center := Vector3(cx, YugureField.height_at(cx, cz), cz)
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.9
-	cyl.bottom_radius = 0.65
-	cyl.height = 4.2
-	var scol: Color = Arsenal.style_color(Arsenal.STYLE_STORM)
-	var mesh: MeshInstance3D = _create_vfx_mesh(cyl, Vector3.ONE, Color(scol.r, scol.g, scol.b, 0.42))
-	mesh.global_position = center + Vector3(0.0, 2.1, 0.0)
-	_spawn_particle_burst(center + Vector3(0.0, 1.0, 0.0), scol, 14, 5.0, 0.30)
-	_tornadoes.append({
-		"pos": center,
-		"remaining": Tuning.STORM_F2_TIME,
-		"tick_accum": 0.45,
-		"mesh": mesh,
-	})
-	element_impact.emit(Arsenal.STYLE_STORM, center, Tuning.STORM_F2_PULL_RADIUS * 0.5)
-	area_impact.emit(center, Tuning.STORM_F2_PULL_RADIUS * 0.6, 8.0)
-
-
-func _tick_tornadoes(delta: float, now: float) -> void:
-	if _tornadoes.is_empty():
-		return
-	var targets: Array[Node3D] = _get_combat_targets()
-	for i: int in range(_tornadoes.size() - 1, -1, -1):
-		var torn: Dictionary = _tornadoes[i]
-		torn["remaining"] = float(torn["remaining"]) - delta
-		torn["tick_accum"] = float(torn["tick_accum"]) + delta
-		var center: Vector3 = torn["pos"] as Vector3
-		var mesh: MeshInstance3D = torn["mesh"] as MeshInstance3D
-		if is_instance_valid(mesh):
-			mesh.rotation.y += delta * 6.5
-		for t: Node3D in targets:
-			if not _is_live_target(t) or t is MatronPart or is_target_frozen(t):
-				continue
-			if not (t is CharacterBody3D):
-				continue
-			var to_c := Vector2(center.x - t.global_position.x, center.z - t.global_position.z)
-			var dist: float = to_c.length()
-			if dist > 0.6 and dist <= Tuning.STORM_F2_PULL_RADIUS:
-				var step: float = minf(dist - 0.5, Tuning.STORM_F2_PULL_SPEED * delta)
-				var d_xz: Vector2 = to_c / dist
-				(t as CharacterBody3D).move_and_collide(Vector3(d_xz.x * step, 0.0, d_xz.y * step))
-		if float(torn["tick_accum"]) >= 0.5:
-			torn["tick_accum"] = 0.0
-			for t: Node3D in targets:
-				if not _is_live_target(t):
-					continue
-				var flat_d: float = Vector2(t.global_position.x - center.x, t.global_position.z - center.z).length()
-				if flat_d <= Tuning.STORM_F2_PULL_RADIUS:
-					_apply_hit(t, Tuning.STORM_F2_DPS * 0.5, Arsenal.STYLE_STORM, now, {"dot": true, "attacker_hitstop": false, "kb_origin": center})
-			element_impact.emit(Arsenal.STYLE_STORM, center, Tuning.STORM_F2_PULL_RADIUS * 0.5)
-		if float(torn["remaining"]) <= 0.0:
-			if is_instance_valid(mesh):
-				mesh.queue_free()
-			_tornadoes.remove_at(i)
-
-
-func _spawn_ice_wall(now: float) -> void:
-	_clear_ice_wall()
-	var dir: Vector2 = _player.facing.normalized()
-	var right := Vector2(-dir.y, dir.x)
-	var wx: float = _player.global_position.x + dir.x * Tuning.FROST_F2_WALL_DIST
-	var wz: float = _player.global_position.z + dir.y * Tuning.FROST_F2_WALL_DIST
-	var wy: float = YugureField.height_at(wx, wz)
-	var wall_center := Vector3(wx, wy + Tuning.FROST_F2_WALL_HEIGHT * 0.5, wz)
-
-	var body := StaticBody3D.new()
-	body.name = "FrostIceWall"
-	body.collision_layer = Tuning.LAYER_WORLD
-	body.collision_mask = 0
-	var col_shape := CollisionShape3D.new()
-	var box_shape := BoxShape3D.new()
-	box_shape.size = Vector3(Tuning.FROST_F2_WALL_WIDTH, Tuning.FROST_F2_WALL_HEIGHT, Tuning.FROST_F2_WALL_DEPTH)
-	col_shape.shape = box_shape
-	body.add_child(col_shape)
-
-	var mesh := MeshInstance3D.new()
-	var box_mesh := BoxMesh.new()
-	box_mesh.size = box_shape.size
-	mesh.mesh = box_mesh
-	var fcol: Color = Arsenal.style_color(Arsenal.STYLE_FROST)
-	mesh.material_override = _make_vfx_material(Color(fcol.r, fcol.g, fcol.b, 0.72))
-	body.add_child(mesh)
-
-	var parent_node: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
-	parent_node.add_child(body)
-	body.global_position = wall_center
-	body.rotation.y = atan2(-dir.x, -dir.y)
-	_ice_wall = body
-	_ice_wall_left = Tuning.FROST_F2_WALL_TIME
-
-	_spawn_particle_burst(Vector3(wx, wy + 1.0, wz), fcol, 16, 5.2, 0.30)
-	area_impact.emit(Vector3(wx, wy + 0.8, wz), Tuning.FROST_F2_WALL_WIDTH * 0.55, 9.0)
-	element_impact.emit(Arsenal.STYLE_FROST, Vector3(wx, wy, wz), Tuning.FROST_F2_WALL_WIDTH * 0.5)
-
-	var half_w: float = Tuning.FROST_F2_WALL_WIDTH * 0.5 + 0.55
-	var half_d: float = Tuning.FROST_F2_WALL_DEPTH * 0.5 + 0.75
-	for t: Node3D in _get_combat_targets():
-		if not _is_live_target(t):
-			continue
-		var rel := Vector2(t.global_position.x - wx, t.global_position.z - wz)
-		if absf(rel.dot(right)) <= half_w and absf(rel.dot(dir)) <= half_d:
-			_apply_hit(t, Tuning.FROST_F2_DMG, Arsenal.STYLE_FROST, now, {"heavy": true, "kb_origin": Vector3(wx, wy, wz)})
-
-
-func _tick_ice_wall(delta: float) -> void:
-	if not is_instance_valid(_ice_wall):
-		_ice_wall = null
-		_ice_wall_left = 0.0
-		return
-	_ice_wall_left -= delta
-	if _ice_wall_left <= 0.0:
-		_clear_ice_wall()
-
-
-func _tick_thunder_dash(delta: float, now: float) -> void:
-	if _thunder_dash_left <= 0.0:
-		return
-	_thunder_dash_left = maxf(0.0, _thunder_dash_left - delta)
-	var p0 := Vector2(_thunder_dash_prev.x, _thunder_dash_prev.z)
-	var p1 := Vector2(_player.global_position.x, _player.global_position.z)
-	var seg: Vector2 = p1 - p0
-	var seg_len_sq: float = seg.length_squared()
-	var w_sq: float = Tuning.STORM_F3_WIDTH * Tuning.STORM_F3_WIDTH
-	for t: Node3D in _get_combat_targets():
-		if not _is_live_target(t):
-			continue
-		var tid: int = t.get_instance_id()
-		if _thunder_dash_hit_ids.has(tid):
-			continue
-		var pt := Vector2(t.global_position.x, t.global_position.z)
-		var closest: Vector2 = p0
-		if seg_len_sq > 0.0001:
-			var u: float = clampf((pt - p0).dot(seg) / seg_len_sq, 0.0, 1.0)
-			closest = p0 + seg * u
-		if pt.distance_squared_to(closest) <= w_sq:
-			_thunder_dash_hit_ids[tid] = true
-			_apply_hit(t, Tuning.STORM_F3_DMG, Arsenal.STYLE_STORM, now, {"attacker_hitstop": false})
-	if _player.global_position.distance_squared_to(_thunder_dash_impact_pos) >= 1.5 * 1.5:
-		_thunder_dash_impact_pos = _player.global_position
-		element_impact.emit(Arsenal.STYLE_STORM, _player.global_position, 1.8)
-	_thunder_dash_prev = _player.global_position
 
 
 func _tick_trails(delta: float, now: float) -> void:
@@ -1120,88 +792,15 @@ func _trigger_plasma_chain(primary: Node3D, origin: Vector3, pre_mult_dmg: float
 
 
 func apply_realm_ember_tick(center_xz: Vector2, radius: float, tick_dmg: float, now: float) -> int:
-	if _player == null or not center_xz.is_finite() or not is_finite(radius) or radius <= 0.0 or not is_finite(tick_dmg) or tick_dmg <= 0.0:
-		return 0
-	var r_sq: float = radius * radius
-	var hit_count: int = 0
-	var dot_opts: Dictionary = {"dot": true, "attacker_hitstop": false}
-	for t: Node3D in _get_combat_targets():
-		if not _is_live_target(t):
-			continue
-		var dx: float = t.global_position.x - center_xz.x
-		var dz: float = t.global_position.z - center_xz.y
-		if dx * dx + dz * dz <= r_sq:
-			if _apply_hit(t, tick_dmg, Arsenal.STYLE_EMBER, now, dot_opts):
-				hit_count += 1
-	return hit_count
+	return _ember.realm_tick(center_xz, radius, tick_dmg, now)
 
 
 func apply_realm_storm_tick(center_xz: Vector2, radius: float, tick_dmg: float, now: float) -> int:
-	if _player == null or not center_xz.is_finite() or not is_finite(radius) or radius <= 0.0 or not is_finite(tick_dmg) or tick_dmg <= 0.0:
-		return 0
-	var r_sq: float = radius * radius
-	var inside: Array[Node3D] = []
-	var nearest: Node3D = null
-	var nearest_d_sq: float = r_sq
-	for t: Node3D in _get_combat_targets():
-		if not _is_live_target(t):
-			continue
-		var dx: float = t.global_position.x - center_xz.x
-		var dz: float = t.global_position.z - center_xz.y
-		var d_sq: float = dx * dx + dz * dz
-		if d_sq <= r_sq:
-			inside.append(t)
-			if d_sq <= nearest_d_sq:
-				nearest_d_sq = d_sq
-				nearest = t
-	if nearest == null:
-		return 0
-	var scol: Color = Arsenal.style_color(Arsenal.STYLE_STORM)
-	var hit_count: int = 0
-	var primary_pos: Vector3 = nearest.global_position
-	var primary_key: int = status_key_for(nearest)
-	var dot_opts: Dictionary = {"dot": true, "attacker_hitstop": false}
-	_spawn_lightning_bolt_vfx(primary_pos, scol)
-	if _apply_hit(nearest, tick_dmg, Arsenal.STYLE_STORM, now, dot_opts):
-		hit_count += 1
-	var primary_xz := Vector2(primary_pos.x, primary_pos.z)
-	var built: Dictionary = _build_chain_candidates(inside, primary_xz, primary_key)
-	var cands: Array[Dictionary] = built["cands"] as Array[Dictionary]
-	var by_id: Dictionary = built["by_id"] as Dictionary
-	var jumps: Array[int] = Reactions.chain_targets(
-		primary_xz,
-		cands,
-		-1,
-		Tuning.REALM_STORM_CHAIN,
-		Tuning.REALM_STORM_CHAIN_RADIUS,
-	)
-	for jid: int in jumps:
-		var jt: Node3D = by_id.get(jid, null) as Node3D
-		if not _is_live_target(jt):
-			continue
-		_spawn_lightning_bolt_vfx(jt.global_position, scol)
-		if _apply_hit(jt, tick_dmg, Arsenal.STYLE_STORM, now, dot_opts):
-			hit_count += 1
-	return hit_count
+	return _storm.realm_tick(center_xz, radius, tick_dmg, now)
 
 
 func apply_realm_frost_tick(center_xz: Vector2, radius: float, tick_dmg: float, now: float) -> int:
-	if _player == null or not center_xz.is_finite() or not is_finite(radius) or radius <= 0.0 or not is_finite(tick_dmg) or tick_dmg < 0.0:
-		return 0
-	var r_sq: float = radius * radius
-	var hit_count: int = 0
-	var dot_opts: Dictionary = {"dot": true, "attacker_hitstop": false}
-	for t: Node3D in _get_combat_targets():
-		if not _is_live_target(t):
-			continue
-		var dx: float = t.global_position.x - center_xz.x
-		var dz: float = t.global_position.z - center_xz.y
-		if dx * dx + dz * dz <= r_sq:
-			if _apply_hit(t, tick_dmg, Arsenal.STYLE_FROST, now, dot_opts):
-				hit_count += 1
-	var gy: float = YugureField.height_at(center_xz.x, center_xz.y)
-	element_impact.emit(Arsenal.STYLE_FROST, Vector3(center_xz.x, gy, center_xz.y), radius)
-	return hit_count
+	return _frost.realm_tick(center_xz, radius, tick_dmg, now)
 
 
 func apply_environment_hit(target: Node3D, dmg: float, element: StringName, now: float) -> bool:
@@ -1248,39 +847,9 @@ func _snap_soft_target(targets: Array[Node3D], snap_range: float) -> void:
 				_player.facing = to_t.normalized()
 
 
-func _cancel_charge() -> void:
-	_charging_orb = false
-	_charge_time = 0.0
-	if _charge_mesh != null:
-		_charge_mesh.visible = false
-
-
-func _stop_guard() -> void:
-	_guarding = false
-	if _guard_mesh != null:
-		_guard_mesh.visible = false
-
-
 func _build_persistent_vfx() -> void:
-	_charge_mesh = MeshInstance3D.new()
-	var charge_sphere := SphereMesh.new()
-	charge_sphere.radius = 0.5
-	charge_sphere.height = 1.0
-	_charge_mesh.mesh = charge_sphere
-	_charge_mesh.material_override = _make_vfx_material(_EMBER_COLOR)
-	_charge_mesh.visible = false
-	add_child(_charge_mesh)
-
-	_guard_mesh = MeshInstance3D.new()
-	var guard_cyl := CylinderMesh.new()
-	guard_cyl.top_radius = 1.05
-	guard_cyl.bottom_radius = 1.05
-	guard_cyl.height = 1.6
-	_guard_mesh.mesh = guard_cyl
-	_guard_mesh.position = Vector3(0.0, 0.95, 0.0)
-	_guard_mesh.material_override = _make_vfx_material(Color(0.58, 0.78, 1.0, 0.32))
-	_guard_mesh.visible = false
-	add_child(_guard_mesh)
+	_ember.build_vfx()
+	_moon.build_vfx()
 
 	_glint_mesh = MeshInstance3D.new()
 	var glint_box := BoxMesh.new()
